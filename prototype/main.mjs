@@ -1,0 +1,589 @@
+import { createArena } from './arena.mjs';
+import { createGame, MAGAZINE_SIZE, WAVE_COUNT, WAVES, DEFENSES, defensePrice } from './game.mjs';
+import { createPPGunInput } from './ppgun-input.mjs';
+import { createPPGunMovement } from './ppgun-movement.mjs';
+import { prepareBaseLayer, runBaseLayerFrames } from './xr-probe.mjs';
+
+const $ = (id) => document.getElementById(id);
+const game = createGame();
+const usePPGun = new URLSearchParams(location.search).get('ppgun') === '1';
+const canvas = $('arena');
+const startButton = $('start');
+const vrButton = $('xr');
+const recalibrateButton = $('ppgun-recalibrate');
+const ppGunStatus = $('ppgun-status');
+const movementPanel = $('ppgun-movement');
+const reticle = $('reticle');
+const pointer = { x: 0, y: 0, visible: false };
+let pointerHeld = false;
+let keyboardHeld = false;
+let controllerHeld = null;
+let lastTime = 0;
+let lastPhase;
+let hudSignature;
+let feedbackTime = 0;
+let muted = false;
+let audio;
+let audioBus;
+const clips = new Map();
+let noise;
+let arena;
+let xrSession;
+let movement;
+let ppGun;
+const supplyButtons = new Map();
+
+const phaseText = {
+  ready: ['峡谷防线 · 10 波攻势', '守住余烬要塞', '拦截无人机并赚取补给。在波次之间升级武器，部署自动防空炮和碉堡。'],
+  won: ['任务完成', '要塞守住了', '十波攻势已经结束，核心仍在运行。'],
+  lost: ['防御失败', '核心已失守', '无人机突破了防线。重新部署，优先拦截已经逼近核心的目标。'],
+};
+
+const sounds = {
+  hit: [540, 330, 0.08, 0.075, 'sine'],
+  destroyed: [280, 72, 0.24, 0.13, 'square'],
+  breach: [115, 32, 0.35, 0.18, 'triangle'],
+  intermission: [280, 465, 0.28, 0.10, 'sine'],
+  won: [285, 590, 0.6, 0.14, 'sine'],
+  lost: [185, 48, 0.65, 0.19, 'triangle'],
+};
+const audioClips = ['rifle', 'grenade', 'explosion'];
+const noiseEffects = [...audioClips, 'reload', 'loaded'];
+
+function enableAudio() {
+  if (muted || !window.AudioContext) return;
+  if (!audio) {
+    audio = new AudioContext();
+    audioBus = audio.createDynamicsCompressor();
+    audioBus.threshold.value = -19;
+    audioBus.connect(audio.destination);
+    noise = audio.createBuffer(1, Math.round(audio.sampleRate * 0.45), audio.sampleRate);
+    const samples = noise.getChannelData(0);
+    for (let index = 0; index < samples.length; index++) samples[index] = Math.random() * 2 - 1;
+    for (const name of audioClips) {
+      fetch('./assets/' + name + '.ogg').then((response) => {
+        if (!response.ok) return null;
+        return response.arrayBuffer().then((bytes) => audio.decodeAudioData(bytes));
+      }).then((buffer) => { if (buffer) clips.set(name, buffer); }).catch(() => {});
+    }
+  }
+  if (audio.state === 'suspended') audio.resume().catch(() => {});
+}
+
+function playSound(name) {
+  if (muted || audio?.state !== 'running') return;
+  const sample = clips.get(name);
+  if (sample || noiseEffects.includes(name)) {
+    const source = audio.createBufferSource();
+    const gain = audio.createGain();
+    let stopAt;
+    source.buffer = sample ?? noise;
+    source.playbackRate.value = 0.96 + Math.random() * 0.08;
+    gain.gain.value = name === 'rifle' ? 0.38 : 0.5;
+    if (sample) {
+      source.connect(gain);
+      if (name === 'rifle') {
+        const start = audio.currentTime;
+        gain.gain.setValueAtTime(0.38, start + 0.24);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.56);
+        stopAt = start + 0.56;
+      }
+    }
+    else {
+      const filter = audio.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = name === 'rifle' ? 2800 : name === 'reload' || name === 'loaded' ? 7200 : 670;
+      const duration = name === 'rifle' ? 0.13 : name === 'reload' || name === 'loaded' ? 0.045 : 0.36;
+      gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + duration);
+      source.connect(filter).connect(gain);
+      stopAt = audio.currentTime + duration;
+    }
+    gain.connect(audioBus);
+    source.start();
+    if (stopAt) source.stop(stopAt);
+    return;
+  }
+  if (!sounds[name]) return;
+  const [start, end, duration, volume, type] = sounds[name];
+  const oscillator = audio.createOscillator();
+  const gain = audio.createGain();
+  const now = audio.currentTime;
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(start, now);
+  oscillator.frequency.exponentialRampToValueAtTime(end, now + duration);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(volume, now + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  oscillator.connect(gain).connect(audioBus);
+  oscillator.start(now);
+  oscillator.stop(now + duration + 0.02);
+}
+
+function showError(message) {
+  $('error').textContent = message;
+  $('error').hidden = false;
+}
+
+function updateHud() {
+  const state = game.state;
+  const playing = state.phase === 'wave' || state.phase === 'intermission';
+  if (lastPhase !== state.phase) {
+    const text = phaseText[state.phase];
+    if (text) {
+      $('briefingStatus').textContent = text[0];
+      $('title').textContent = text[1];
+      $('description').textContent = text[2];
+    }
+    $('briefing').hidden = playing;
+    $('hud').hidden = !playing;
+    $('scorebar').hidden = !playing;
+    $('intermission').hidden = state.phase !== 'intermission';
+    const ended = state.phase === 'won' || state.phase === 'lost';
+    $('results').hidden = !ended;
+    $('finalScore').textContent = state.score;
+    $('finalKills').textContent = state.kills;
+    $('finalAccuracy').textContent = (state.shots ? Math.round(state.hits / state.shots * 100) : 0) + '%';
+    startButton.textContent = ended ? '重新部署' : '开始防守';
+    $('game').classList.toggle('playing', playing);
+    if (ended && !xrSession) startButton.focus({ preventScroll: true });
+    lastPhase = state.phase;
+  }
+
+  const remaining = state.leftToSpawn + state.enemies.length;
+  const key = [state.phase, state.shield, state.wave, state.ammo, state.reloadTime > 0, state.score, remaining,
+    state.weaponMode, state.grenadeAmmo, state.credits, ...Object.values(state.levels)].join('/');
+  if (key === hudSignature) return;
+  hudSignature = key;
+  $('shieldValue').textContent = state.shield + '%';
+  $('shieldBar').value = state.shield;
+  $('shieldBar').parentElement.classList.toggle('low', state.shield <= 30);
+  $('waveValue').textContent = String(state.wave).padStart(2, '0');
+  $('remaining').textContent = state.phase === 'wave' ? WAVES[state.wave - 1].name + ' · ' + remaining + ' 架' : '准备部署';
+  const grenade = state.weaponMode === 'grenade';
+  const ammo = grenade ? state.grenadeAmmo : state.ammo;
+  const capacity = grenade ? 1 : MAGAZINE_SIZE;
+  $('ammoValue').textContent = String(ammo).padStart(grenade ? 1 : 2, '0');
+  $('ammoCapacity').textContent = ' / ' + capacity;
+  $('ammoBar').max = capacity;
+  $('ammoBar').value = ammo;
+  $('ammoLabel').textContent = (grenade ? '榴弹' : '主武器') + (ammo === 0 || (!grenade && state.reloadTime > 0) ? ' · 装填中' : '');
+  $('score').textContent = state.score;
+  $('credits').textContent = state.credits;
+  $('next-wave').textContent = '开始第 ' + (state.wave + 1) + ' 波';
+  for (const option of DEFENSES) {
+    const button = supplyButtons.get(option.id);
+    if (!button) continue;
+    const level = state.levels[option.id];
+    const price = defensePrice(option, level);
+    button.disabled = level >= option.max || state.credits < price;
+    button.lastElementChild.textContent = level >= option.max ? '已满' : option.detail + ' · ' + price + ' 补给';
+  }
+}
+
+function startGame() {
+  enableAudio();
+  pointerHeld = false;
+  keyboardHeld = false;
+  $('feedback').textContent = '';
+  startButton.blur();
+  game.start();
+  updateHud();
+}
+
+function fire(ray) {
+  if (game.state.weaponMode === 'grenade') {
+    const launch = arena.grenadeRay(ray, Boolean(xrSession && usePPGun));
+    if (game.launchGrenade(launch.origin, launch.direction)) playSound('grenade');
+    return;
+  }
+  const result = game.shoot(ray.origin, ray.direction);
+  if (!result) return;
+  arena.shot(ray, result, Boolean(xrSession), Boolean(xrSession && usePPGun));
+  playSound('rifle');
+  if (result.reloading) playSound('reload');
+  if (result.type === 'miss') return;
+  playSound(result.type);
+  $('feedback').textContent = result.type === 'destroyed' ? '+' + result.drone.points : '命中';
+  feedbackTime = 0.42;
+}
+
+function changeWeapon() {
+  if (!game.switchWeapon()) return;
+  pointerHeld = false;
+  keyboardHeld = false;
+  controllerHeld = null;
+  ppGun?.requireRelease();
+  playSound('loaded');
+  updateHud();
+}
+
+function stageAction(id) {
+  if (id === 'next') {
+    if (game.nextWave()) playSound('intermission');
+  } else if (id && game.buy(id)) {
+    playSound('loaded');
+  }
+  updateHud();
+}
+
+function updatePointer(event) {
+  const bounds = canvas.getBoundingClientRect();
+  pointer.x = (event.clientX - bounds.left) / bounds.width * 2 - 1;
+  pointer.y = 1 - (event.clientY - bounds.top) / bounds.height * 2;
+  pointer.visible = true;
+  reticle.style.left = event.clientX - bounds.left + 'px';
+  reticle.style.top = event.clientY - bounds.top + 'px';
+}
+
+function frameDelta(time) {
+  return lastTime ? Math.min(0.05, Math.max(0, (time - lastTime) / 1000)) : 0;
+}
+
+function updateFrame(time, { paused = false, heldAim, hint, ppGunView } = {}) {
+  const dt = frameDelta(time);
+  lastTime = time;
+  const immersive = Boolean(xrSession);
+  const events = paused ? [] : game.tick(dt);
+  for (const event of events) {
+    if (event.type === 'breach' || event.type === 'bombard') {
+      if (event.type === 'breach') arena.breach(event.drone);
+      const damage = $('damage');
+      damage.classList.remove('flash');
+      void damage.offsetWidth;
+      damage.classList.add('flash');
+    }
+    arena.effect(event);
+    if (event.type === 'won' || event.type === 'lost') controllerHeld = null;
+    playSound(event.type);
+  }
+
+  const desktopAim = !immersive && arena.aim(pointer.x, pointer.y);
+  if (game.state.weaponMode === 'rifle') {
+    if (desktopAim && (pointerHeld || keyboardHeld)) fire(desktopAim);
+    if (!paused && heldAim) fire(heldAim);
+  }
+  const aimed = desktopAim && game.target(desktopAim.origin, desktopAim.direction);
+  reticle.hidden = immersive || game.state.phase !== 'wave' || !pointer.visible;
+  reticle.classList.toggle('target', Boolean(aimed));
+
+  if (feedbackTime > 0) {
+    feedbackTime -= dt;
+    if (feedbackTime <= 0) $('feedback').textContent = '';
+  }
+  updateHud();
+  arena.update(game.state, dt, time / 1000, aimed?.drone, immersive, hint, ppGunView);
+}
+
+function desktopFrame(time) {
+  movement?.updateSetup();
+  if (movement && ['wave', 'intermission'].includes(game.state.phase)) {
+    arena.movePlayer(movement.read(), frameDelta(time));
+  }
+  updateFrame(time);
+  arena.drawDesktop();
+}
+
+function connectDesktop() {
+  startButton.addEventListener('click', startGame);
+  $('next-wave').addEventListener('click', () => stageAction('next'));
+  for (const option of DEFENSES) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'supply-option';
+    const label = document.createElement('strong');
+    label.textContent = option.label;
+    button.append(label, document.createElement('span'));
+    button.addEventListener('click', () => stageAction(option.id));
+    $('supply-options').append(button);
+    supplyButtons.set(option.id, button);
+  }
+
+  $('sound').addEventListener('click', (event) => {
+    muted = !muted;
+    event.currentTarget.setAttribute('aria-pressed', String(!muted));
+    event.currentTarget.textContent = muted ? '声音关闭' : '声音开启';
+    if (!muted) enableAudio();
+  });
+
+  canvas.addEventListener('pointermove', updatePointer);
+  canvas.addEventListener('pointerleave', () => {
+    pointer.visible = false;
+    pointerHeld = false;
+  });
+  canvas.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || xrSession) return;
+    enableAudio();
+    updatePointer(event);
+    pointerHeld = true;
+    fire(arena.aim(pointer.x, pointer.y));
+  });
+  function clearHeld() {
+    pointerHeld = false;
+    keyboardHeld = false;
+  }
+  window.addEventListener('pointerup', () => { pointerHeld = false; });
+  window.addEventListener('pointercancel', () => { pointerHeld = false; pointer.visible = false; });
+  window.addEventListener('blur', clearHeld);
+  document.addEventListener('keydown', (event) => {
+    if (event.defaultPrevented || event.target instanceof HTMLButtonElement || event.repeat) return;
+    if (event.code === 'KeyG') changeWeapon();
+    if (event.code === 'KeyR' && game.reload()) playSound('reload');
+    if (xrSession) return;
+    if (event.code === 'Space' && game.state.phase === 'wave') {
+      event.preventDefault();
+      enableAudio();
+      keyboardHeld = true;
+      fire(arena.aim(pointer.x, pointer.y));
+    }
+  });
+  document.addEventListener('keyup', (event) => {
+    if (event.code === 'Space') keyboardHeld = false;
+  });
+}
+
+async function connectXR() {
+  const connection = $('connection');
+  let supported = false;
+  try {
+    supported = Boolean(await navigator.xr?.isSessionSupported('immersive-vr'));
+  } catch {
+    // The desktop game stays available when an XR runtime cannot be queried.
+  }
+  connection.textContent = supported ? (usePPGun ? 'PPGun 模式' : 'VR 运行时已就绪') : 'VR 设备未就绪';
+  vrButton.disabled = !supported;
+  if (!supported) return;
+  vrButton.addEventListener('click', async () => {
+    vrButton.disabled = true;
+    $('error').hidden = true;
+    try {
+      if (xrSession) {
+        await xrSession.end();
+      } else {
+        enableAudio();
+        const session = await navigator.xr.requestSession('immersive-vr', { requiredFeatures: ['local-floor'] });
+        await startImmersiveGame(session);
+      }
+    } catch (error) {
+      showError('VR 会话操作失败（' + error.name + '）。请检查 SteamVR 后重试。');
+    } finally {
+      vrButton.disabled = false;
+    }
+  });
+}
+
+async function startImmersiveGame(session) {
+  xrSession = session;
+  pointerHeld = false;
+  keyboardHeld = false;
+  lastTime = 0;
+  movement?.clear();
+  arena.resetPlayer();
+  arena.renderer.setAnimationLoop(null);
+  $('game').classList.add('xr-active');
+  vrButton.textContent = '退出 VR';
+  document.activeElement?.blur();
+
+  let failed = false;
+  let stageName = '正在启动头显';
+  const watchdog = setTimeout(() => {
+    showError('10 秒内未绘制 VR 首帧。' + stageName + '。请先用「输入测试」检查头显。');
+  }, 10000);
+  session.addEventListener('end', () => {
+    clearTimeout(watchdog);
+    xrSession = undefined;
+    $('game').classList.remove('xr-active');
+    vrButton.textContent = '进入 VR';
+    controllerHeld = null;
+    lastTime = 0;
+    movement?.clear();
+    arena.resetPlayer();
+    arena.updatePointers([]);
+    arena.showPPGun(null);
+    arena.updateCommandBoard(game.state, null, null);
+    arena.resize();
+    arena.renderer.setAnimationLoop(desktopFrame);
+  }, { once: true });
+
+  const monitor = {
+    isActive: () => xrSession === session && !failed,
+    stage: (message, rendered) => {
+      stageName = message;
+      if (rendered) {
+        clearTimeout(watchdog);
+        $('error').hidden = true;
+      }
+    },
+    fail: (error) => {
+      failed = true;
+      clearTimeout(watchdog);
+      showError('VR 启动或绘制失败（' + error.message + '）。');
+      session.end().catch(() => {});
+    },
+  };
+  const gl = arena.renderer.getContext();
+  try {
+    const config = await prepareBaseLayer(session, gl, 'local-floor', true, monitor);
+    if (!config) return;
+    const { layer, space } = config;
+    session.updateRenderState({ depthNear: 0.055, depthFar: 170 });
+    const drawStereo = arena.stereoDraw(layer);
+    let calibrationTargets;
+    let gripArmed = false;
+    if (ppGun) {
+      function resetRoom() {
+        calibrationTargets = undefined;
+        ppGun.resetRoom();
+      }
+      ppGun.reset();
+      space.addEventListener('reset', resetRoom);
+      session.addEventListener('end', () => space.removeEventListener('reset', resetRoom), { once: true });
+      if (recalibrateButton) {
+        recalibrateButton.hidden = false;
+        recalibrateButton.onclick = () => {
+          calibrationTargets = undefined;
+          ppGun.recalibrate();
+        };
+        session.addEventListener('end', () => {
+          recalibrateButton.hidden = true;
+          recalibrateButton.onclick = null;
+        }, { once: true });
+      }
+    }
+    function sourcePose(frame, source) {
+      if (source.targetRayMode !== 'tracked-pointer' || session.visibilityState !== 'visible') return null;
+      return frame.getPose(source.targetRaySpace, space);
+    }
+
+    session.addEventListener('selectstart', (event) => {
+      if (ppGun) return;
+      const pose = sourcePose(event.frame, event.inputSource);
+      if (!pose) return;
+      const ray = arena.controllerAim(pose);
+      if (game.state.phase === 'intermission') {
+        stageAction(arena.stageOption(ray));
+        return;
+      }
+      if (['ready', 'won', 'lost'].includes(game.state.phase)) {
+        startGame();
+        return;
+      }
+      controllerHeld = event.inputSource;
+      fire(ray);
+    });
+    session.addEventListener('squeezestart', (event) => {
+      if (!ppGun && sourcePose(event.frame, event.inputSource)) changeWeapon();
+    });
+    session.addEventListener('selectend', (event) => {
+      if (controllerHeld === event.inputSource) controllerHeld = null;
+    });
+    session.addEventListener('inputsourceschange', (event) => {
+      if (event.removed.includes(controllerHeld)) controllerHeld = null;
+    });
+    session.addEventListener('visibilitychange', () => {
+      controllerHeld = null;
+      lastTime = 0;
+      ppGun?.requireRelease();
+      movement?.clear();
+      gripArmed = false;
+    });
+
+    function draw(time, frame, viewerPose) {
+      if (!viewerPose?.views.length) {
+        lastTime = 0;
+        ppGun?.requireRelease();
+        gripArmed = false;
+        return;
+      }
+      const rays = [];
+      let heldAim;
+      let hint;
+      let ppGunView;
+      let paused = session.visibilityState !== 'visible';
+      arena.updateCommandBoard(game.state, paused ? null : viewerPose);
+      if (ppGun && !paused) {
+        movement.updateSetup();
+        calibrationTargets ??= arena.placeCalibrationTargets(viewerPose);
+        const input = ppGun.update(viewerPose, calibrationTargets);
+        hint = input.hint;
+        paused = !input.usable;
+        if (!paused && ['wave', 'intermission'].includes(game.state.phase)) {
+          arena.movePlayer(movement.read(true), frameDelta(time), viewerPose);
+        }
+        const ray = arena.showPPGun(input);
+        const grip = ppGun.readSideInputs().buttons?.grip;
+        const weaponChanged = input.usable && grip === true && gripArmed && game.state.phase === 'wave';
+        gripArmed = input.usable && grip !== true;
+        if (weaponChanged) changeWeapon();
+        if (input.usable && game.state.phase === 'ready') {
+          const setup = input.calibrationSource === 'saved' ? '已使用上次安装配置'
+            : input.calibrationSource === 'manual' ? '校准完成' : '安装方向已识别';
+          hint = setup + ' · 扣扳机开始并发射';
+        }
+        if (ray) {
+          rays.push(game.state.phase === 'wave' && game.state.weaponMode === 'grenade' ? arena.grenadeRay(ray, true) : ray);
+          if (input.down && game.state.phase === 'intermission') {
+            stageAction(arena.stageOption(ray));
+            ppGun.requireRelease();
+          } else if (!weaponChanged && input.down && ['ready', 'won', 'lost'].includes(game.state.phase)) {
+            startGame();
+            fire(ray);
+            ppGun.requireRelease();
+          } else if (!weaponChanged) {
+            if (input.down) fire(ray);
+            if (input.held) heldAim = ray;
+          }
+        }
+        const tracked = input.pose ? '跟踪中' : '未取得';
+        const trigger = input.actionsAvailable ? '已就绪' : '未就绪';
+        const axis = input.steamAxis ? ' · HTC ' + input.physicalAxis +
+          (input.calibrated ? ' = SteamVR ' : ' ↔ 待确认 ') + input.steamAxis : '';
+        const status = '位姿 ' + tracked + ' · 扳机 ' + trigger + ' · 扣动 ' + (input.presses ?? '—') + axis;
+        ppGunView = { pose: viewerPose, status };
+        const report = status + ' · 发射 ' + game.state.shots + (hint ? ' · ' + hint : '');
+        if (ppGunStatus.textContent !== report) ppGunStatus.textContent = report;
+        ppGunStatus.hidden = false;
+      } else if (ppGun) {
+        arena.showPPGun(null);
+        gripArmed = false;
+      } else {
+        for (const source of session.inputSources) {
+          const pose = sourcePose(frame, source);
+          if (!pose) continue;
+          const ray = arena.controllerAim(pose);
+          rays.push(game.state.phase === 'wave' && game.state.weaponMode === 'grenade' ? arena.grenadeRay(ray, false) : ray);
+          if (source === controllerHeld) heldAim = ray;
+        }
+      }
+      arena.updateCommandBoard(game.state, paused ? null : viewerPose, rays[0] ?? null);
+      arena.updatePointers(rays);
+      updateFrame(time, { paused, heldAim, hint, ppGunView });
+      drawStereo(viewerPose.views);
+    }
+
+    runBaseLayerFrames(session, gl, space, { ...monitor, draw, confirmation: '已绘制 VR 首帧。' });
+  } catch (error) {
+    if (xrSession === session) monitor.fail(error);
+  }
+}
+
+try {
+  arena = createArena(canvas);
+  if (usePPGun) {
+    ppGun = createPPGunInput();
+    movementPanel.hidden = false;
+    movement = createPPGunMovement(movementPanel, ppGun.readSideInputs);
+    window.addEventListener('pagehide', (event) => { if (!event.persisted) ppGun.close(); });
+  }
+  new ResizeObserver(() => { if (!xrSession) arena.resize(); }).observe(canvas);
+  arena.resize();
+  connectDesktop();
+  connectXR();
+  updateHud();
+  arena.renderer.setAnimationLoop(desktopFrame);
+} catch (error) {
+  console.error(error);
+  startButton.disabled = true;
+  $('sound').disabled = true;
+  $('connection').textContent = '图形初始化失败';
+  showError('战场无法加载。请在支持 WebGL 2 的浏览器中打开。');
+}

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PPGun 侧键输入测试</title>
+  <link rel="stylesheet" href="./style.css">
+  <style>
+    main { max-width: 60rem; margin: auto; padding: 2rem 1.25rem; }
+    main h1 { max-width: none; font-size: clamp(2rem, 5vw, 3.5rem); margin: 1.5rem 0 1rem; }
+    main p { line-height: 1.7; color: var(--muted); }
+    #capture-area { border: 1px solid var(--line); border-top: 2px solid var(--mint); padding: 1.25rem; margin: 1.5rem 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; color: #dcece7; }
+  </style>
+</head>
+<body>
+  <main>
+    <a class="quiet" href="./xr-check.html">返回圆靶测试</a>
+    <h1>PPGun 侧键输入测试</h1>
+    <p>退出 VR 会话并保留 SteamVR 和 Start-PPGun-VR 启动窗口。点击「开始检测」后放开鼠标。依次把 1/U、4/H、2/I、3/O 各按住约一秒再松开。</p>
+    <button class="primary" id="pc-start" type="button">开始检测</button>
+    <section id="capture-area" tabindex="0" aria-label="输入检测区域">
+      <p id="pc-status" role="status">准备检测 SteamVR 侧键、手柄按钮、键盘和鼠标。</p>
+      <pre id="pc-record">尚未开始。</pre>
+    </section>
+    <button class="quiet" id="pc-copy" type="button">复制记录</button>
+    <span id="pc-copy-status" role="status"></span>
+  </main>
+  <script type="module" src="./pc-input-check.mjs"></script>
+</body>
+</html>

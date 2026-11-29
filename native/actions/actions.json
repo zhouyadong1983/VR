@@ -1,0 +1,50 @@
+{
+  "action_sets": [
+    {
+      "name": "/actions/ppguncheck",
+      "usage": "single"
+    }
+  ],
+  "actions": [
+    {
+      "name": "/actions/ppguncheck/in/trigger",
+      "type": "boolean",
+      "requirement": "optional"
+    },
+    {
+      "name": "/actions/ppguncheck/in/grip",
+      "type": "boolean",
+      "requirement": "optional"
+    },
+    {
+      "name": "/actions/ppguncheck/in/menu",
+      "type": "boolean",
+      "requirement": "optional"
+    },
+    {
+      "name": "/actions/ppguncheck/in/thumb",
+      "type": "boolean",
+      "requirement": "optional"
+    }
+  ],
+  "default_bindings": [
+    {
+      "controller_type": "vive_tracker_handed",
+      "binding_url": "tracker-handed.json"
+    },
+    {
+      "controller_type": "vive_tracker",
+      "binding_url": "tracker-generic.json"
+    }
+  ],
+  "localization": [
+    {
+      "language_tag": "en_US",
+      "/actions/ppguncheck": "PPGun diagnostic",
+      "/actions/ppguncheck/in/trigger": "PPGun trigger",
+      "/actions/ppguncheck/in/grip": "Tracker Grip",
+      "/actions/ppguncheck/in/menu": "Tracker Menu",
+      "/actions/ppguncheck/in/thumb": "Tracker Thumb"
+    }
+  ]
+}

@@ -1,0 +1,83 @@
+{
+  "controller_type": "vive_tracker",
+  "name": "PPGun trigger diagnostic",
+  "description": "Tracker hand roles",
+  "bindings": {
+    "/actions/ppguncheck": {
+      "sources": [
+        {
+          "path": "/user/hand/left/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/trigger"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/trigger",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/trigger"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/grip"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/grip",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/grip"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/application_menu",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/menu"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/application_menu",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/menu"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/left/input/thumb",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/thumb"
+            }
+          }
+        },
+        {
+          "path": "/user/hand/right/input/thumb",
+          "mode": "button",
+          "inputs": {
+            "click": {
+              "output": "/actions/ppguncheck/in/thumb"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

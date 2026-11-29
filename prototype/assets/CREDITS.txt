@@ -1,0 +1,9 @@
+rifle.ogg — LilMati, “Rifle Gun Shot 02.wav”, Creative Commons CC0 1.0.
+https://freesound.org/people/LilMati/sounds/484036/
+Distributed in the author's published Vorbis preview format.
+
+grenade.ogg (original glauncher.ogg) and explosion.ogg
+Q009, “Q009's weapon sounds”, CC BY-SA 3.0.
+https://opengameart.org/content/q009s-weapon-sounds
+https://creativecommons.org/licenses/by-sa/3.0/
+The sound files are unedited. The license text is in Q009-LICENSE.txt.

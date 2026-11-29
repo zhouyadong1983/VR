@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#131c20">
+  <title>真机输入测试 | 余烬要塞</title>
+  <link rel="stylesheet" href="./style.css">
+  <style>
+    .check { max-width: 68rem; margin: auto; padding: 2rem 1.25rem; }
+    .check h1 { max-width: none; font-size: clamp(2rem, 5vw, 3.75rem); margin: 1.5rem 0 1rem; }
+    .check h2 { margin: 0 0 .75rem; font-size: 1.2rem; }
+    .check p, .check ol { line-height: 1.7; color: var(--muted); }
+    .check ol { padding-left: 1.3rem; }
+    .check .primary:disabled { opacity: .55; cursor: default; }
+    .check .controls { flex-wrap: wrap; }
+    .check .panel { margin: 1.5rem 0; padding: 1.25rem; border: 1px solid var(--line); border-top: 2px solid var(--mint); }
+    .check .panel pre { font: inherit; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; color: #dcece7; }
+  </style>
+</head>
+<body>
+  <main class="check">
+    <a class="quiet" href="./">返回余烬要塞</a>
+    <a class="quiet" href="./pc-input-check.html">检查独立 PC 输入</a>
+    <h1>真机输入测试</h1>
+    <p>头显显示“页面没有响应”时，先测头显画面。头显中出现青色背景和白色十字后，再测瞄准与扳机。</p>
+    <ol>
+      <li>用原装 VIVE 手柄测一次作对照，然后退出测试并关闭原装手柄。</li>
+      <li>仅打开带 Tracker 的 PPGun，再进测试。左右转动外设，看青色瞄准线是否跟随。</li>
+      <li>用瞄准线扫过圆靶。靶变黄时扣扳机再松开，靶闪绿即命中。重复三次后退出查看记录。</li>
+    </ol>
+    <div class="controls">
+      <button class="quiet" id="check-display" type="button" disabled>只测头显画面</button>
+      <button class="primary" id="check-vr" type="button" disabled>进入 VR 测试</button>
+      <span id="check-status" role="status">正在检测 WebXR</span>
+    </div>
+    <section class="panel" aria-labelledby="report-title">
+      <h2 id="report-title">这次测试的记录</h2>
+      <p>记录会保留到下一轮测试。卡住时可以复制记录查看最后完成的启动阶段。</p>
+      <pre id="check-report">尚未开始。</pre>
+      <button class="quiet" id="check-copy" type="button">复制记录</button>
+      <span id="check-copy-status" role="status"></span>
+    </section>
+    <canvas id="check-preview" hidden></canvas>
+  </main>
+  <script type="module" src="./xr-check.mjs"></script>
+</body>
+</html>
