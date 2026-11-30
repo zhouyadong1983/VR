@@ -315,8 +315,9 @@ export function createArena(canvas) {
   const texture = new THREE.CanvasTexture(panelCanvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const panel = mesh(rig, new THREE.PlaneGeometry(1.05, 0.235),
-    new THREE.MeshBasicMaterial({ map: texture, fog: false, depthTest: false, depthWrite: false }), 0, 0, 0);
+    new THREE.MeshBasicMaterial({ map: texture, fog: false, transparent: true, depthTest: false, depthWrite: false }), 0, 0, 0);
   panel.name = 'VR status panel';
+  // Draw the panels after translucent scenery, including the core shield.
   panel.renderOrder = 2;
   panel.visible = false;
   let panelKey = '';
@@ -325,7 +326,7 @@ export function createArena(canvas) {
   const boardTexture = new THREE.CanvasTexture(boardCanvas);
   boardTexture.colorSpace = THREE.SRGBColorSpace;
   const board = mesh(rig, new THREE.PlaneGeometry(1.65, 1.43),
-    new THREE.MeshBasicMaterial({ map: boardTexture, fog: false, depthTest: false, depthWrite: false }), 0, 0, 0);
+    new THREE.MeshBasicMaterial({ map: boardTexture, fog: false, transparent: true, depthTest: false, depthWrite: false }), 0, 0, 0);
   board.name = 'Defense intermission board';
   board.renderOrder = 4;
   board.visible = false;
@@ -498,6 +499,7 @@ export function createArena(canvas) {
         scene.add(line);
       }
       line.visible = true;
+      line.renderOrder = board.visible ? board.renderOrder + 1 : 0;
       line.position.copy(ray.origin);
       line.quaternion.setFromUnitVectors(forward, ray.direction);
     }
