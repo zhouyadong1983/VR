@@ -1,42 +1,121 @@
 export const MAGAZINE_SIZE = 30;
 
-const DRONES = {
-  scout:   { hp: 1, speed: 4.7, radius: 0.78, damage:  7, points: 100, height: 2.5 },
-  striker: { hp: 2, speed: 7.1, radius: 0.68, damage: 10, points: 150, height: 1.8 },
-  heavy:   { hp: 5, speed: 3.7, radius: 1.24, damage: 17, points: 260, height: 2.2 },
-  siege:   { hp: 6, speed: 3.3, radius: 1.38, damage: 19, points: 340, height: 4.4 },
-  command: { hp: 22, speed: 2.9, radius: 2.25, damage: 34, points: 900, height: 5.8 },
+const OPPONENTS = {
+  scout:   { hp: 1, speed: 4.2, radius: 0.73, damage:  7, points: 100, height: 1.73 },
+  striker: { hp: 2, speed: 6.1, radius: 0.69, damage: 10, points: 150, height: 1.69 },
+  heavy:   { hp: 5, speed: 3.4, radius: 0.83, damage: 17, points: 260, height: 1.90 },
+  siege:   { hp: 6, speed: 3.1, radius: 0.77, damage: 19, points: 340, height: 1.76 },
+  command: { hp: 22, speed: 2.8, radius: 0.87, damage: 34, points: 900, height: 2.00 },
 };
+export const SQUAD = [
+  { name: '一号队友', x: -1.66, z: 3.92, interval: 6.8 },
+  { name: '二号队友', x: -0.78, z: 4.15, interval: 7.5 },
+  { name: '三号队友', x:  0.78, z: 4.15, interval: 7.1 },
+  { name: '四号队友', x:  1.66, z: 3.92, interval: 7.8 },
+];
+const REGROUP_TIME = 1.8;
+export const MAX_ACTIVE_OPPONENTS = 18;
+// The strike cues and timings are arcade rules for the fictional scenario.
+export const STRIKES = {
+  air: { label: '空袭预警', firstWave: 3, startsAt: 5.7, repeatAfter: 14.5,
+    warningTime: 4.0, damage: 6, x: -.66, z: -1.15 },
+  artillery: { label: '炮击预警', firstWave: 4, startsAt: 10.3, repeatAfter: 16.7,
+    warningTime: 3.1, damage: 5, x: .72, z: -4.2 },
+};
+
+export function strikeWarning(state) {
+  if (state.hazards.length > 1) return '空袭 · 炮击';
+  return STRIKES[state.hazards[0]?.kind]?.label ?? '';
+}
 export const WAVES = [
-  ['侦察纵队', 's s s s s s'],
-  ['低空突袭', 'r s r s s r s'],
-  ['装甲前锋', 's h r s h r s h'],
-  ['穿插攻击', 'r r h r s h r h r'],
-  ['远程围攻', 'h r g s r h g r h'],
-  ['高低夹击', 'g r r h g r h g r h'],
-  ['重装突围', 'h h g r h g r h g h r'],
-  ['指挥护航', 'r h g r c h g r h g r h'],
-  ['围城编队', 'g r h g h r c h g r h g h'],
-  ['终局攻势', 'h g r c g h r h g c r h g h'],
+  ['山道初探', 's s s s s s'],
+  ['侧径来敌', 'r s r s s r s'],
+  ['岩坪前锋', 's h r s h r s h'],
+  ['双径并进', 'r r h r s h r h r'],
+  ['山坡牵制', 'h r g s r h g r h s r s'],
+  ['崖道夹击', 'g r r h g r h g r h r h s r'],
+  ['山腰强攻', 'h h g r h g r h g h r s r h s r'],
+  ['岭口增援', 'r h g r c h g r h g r h r s r h r s'],
+  ['群峰来敌', 'g r h g r c h r h g h r h r s h r g r s r h'],
+  ['最后一程', 'h g r c g h r h g c h r g h r s h r g r h s r h r'],
 ].map(([name, formation]) => ({
   name, types: formation.split(' ').map((letter) => ({s:'scout', r:'striker', h:'heavy', g:'siege', c:'command'})[letter]),
 }));
 export const WAVE_COUNT = WAVES.length;
 
 export const DEFENSES = [
-  { id: 'rifle', label: '主武器升级', detail: '提升伤害和连发速度', price: 70, max: 3 },
-  { id: 'grenade', label: '榴弹升级', detail: '扩大虚拟爆震范围', price: 65, max: 3 },
-  { id: 'turret', label: '防空炮', detail: '自动拦截逼近目标', price: 85, max: 2 },
-  { id: 'bunker', label: '碉堡', detail: '吸收核心所受伤害', price: 70, max: 2 },
+  { id: 'rifle', label: '主武器升级', detail: '增伤、加快连发与装填', price: 70, max: 3 },
+  { id: 'grenade', label: '榴弹升级', detail: '扩大爆震范围并增伤', price: 65, max: 3 },
+  { id: 'turret', label: '侧翼支援', detail: '协助击退逼近的对手', price: 85, max: 2 },
+  { id: 'bunker', label: '石垒', price: 70, max: 2 },
 ];
-export const TURRET_SITES = [{ x: -5.9, y: 1.4, z: 2.4 }, { x: 5.9, y: 1.4, z: 2.4 }];
-export const BUNKER_SITES = [{ x: -3.1, y: 0, z: -5.0 }, { x: 3.1, y: 0, z: -5.0 }];
-const LANES = [-10, 8, -5, 4, 10, -8, 0];
-const BREACH_Z = -9;
+export const TURRET_SITES = [{ x: -4.8, y: 1.4, z: 5.15 }, { x: 4.8, y: 1.4, z: 5.15 }];
+export const BUNKER_SITES = [{ x: -4.8, z: 3.9 }, { x: 4.8, z: 3.9 }];
+const LANES = [-8.2, 7.8, -4.5, 3.7, 8.4, -7.2, 0];
+const BREACH_Z = -4.2;
 const SPAWN_Z = -49;
+const MAX_DEFENSE = 100;
+const STONEWALL_RESTORE = 18;
+const STONEWALL_REDUCTION_PERCENT = 18;
+const WEAPON_PHASE_STATUS = { ready: '待开战', wave: '可发射', intermission: '部署中', regroup: '会合中', won: '已结束', lost: '已结束' };
+
+export function trailHeight(z) {
+  if (z <= -49) return -12.5 + Math.max(-16, z + 49) * .17;
+  if (z <= -9) return -12.5 + (z + 49) / 40 * 9.25;
+  return -3.25 + Math.min(1, (z + 9) / 12.5) * 4.29;
+}
 
 export function defensePrice(option, level) {
   return option.price + level * 35;
+}
+
+export function remainingEnemies(state) {
+  return state.leftToSpawn + state.enemies.length;
+}
+
+export function weaponStatus(state) {
+  const grenade = state.weaponMode === 'grenade';
+  const ammo = grenade ? state.grenadeAmmo : state.ammo;
+  const capacity = grenade ? 1 : MAGAZINE_SIZE;
+  const reloading = (grenade ? state.grenadeReload : state.reloadTime) > 0;
+  const status = reloading ? '装填中' : WEAPON_PHASE_STATUS[state.phase];
+  return { name: grenade ? '榴弹' : '主武器', ammo, capacity, reloading, status };
+}
+
+export function defenseCard(state, option, compact = false) {
+  const { id, max } = option;
+  const level = state.levels[id];
+  const full = level >= max;
+  const price = defensePrice(option, level);
+  const shortfall = price - state.credits;
+  const isStructure = id === 'turret' || id === 'bunker';
+  const reason = full ? (isStructure ? '已满额' : '已满级')
+    : shortfall > 0 ? (compact ? '缺 ' : '补给不足 · 缺 ') + shortfall : '';
+  const count = level + '/' + max;
+  const countLabel = isStructure ? '已部署 ' : '等级 ';
+  let effect = option.detail;
+  let detail = '';
+  if (id === 'turret') {
+    detail = '支援位 ' + ['未部署', '左侧', '左侧、右侧'][level];
+  } else if (id === 'bunker') {
+    effect = '修复防线 +' + STONEWALL_RESTORE + '（上限 ' + MAX_DEFENSE + '%）';
+    detail = '每座减压 ' + STONEWALL_REDUCTION_PERCENT + '% · 当前 ' + level * STONEWALL_REDUCTION_PERCENT + '%';
+  }
+  if (compact) {
+    if (id === 'rifle') {
+      effect = '增伤 · 加快连发';
+      detail = '缩短装填';
+    } else if (id === 'grenade') {
+      effect = '增伤 · 扩大爆震';
+    } else if (id === 'turret') {
+      effect = '侧翼协防';
+    } else if (id === 'bunker') {
+      effect = '防线最多 +' + STONEWALL_RESTORE;
+      detail = '每座减压 ' + STONEWALL_REDUCTION_PERCENT + '%';
+    }
+  }
+  const nextPrice = full ? '' : '下次 ' + price + (compact ? '' : ' 补给');
+  return { count: compact ? count : countLabel + count, effect, detail, nextPrice, reason };
 }
 
 export function createGame(random = Math.random) {
@@ -46,15 +125,19 @@ export function createGame(random = Math.random) {
   let enemyId = 0;
   let projectileId = 0;
   const turretTimers = [0, 0];
+  const strikeTimers = new Map();
   reset();
 
   function reset() {
-    Object.assign(state, { phase: 'ready', wave: 0, shield: 100, ammo: MAGAZINE_SIZE, score: 0,
+    Object.assign(state, { phase: 'ready', wave: 0, shield: MAX_DEFENSE, ammo: MAGAZINE_SIZE, score: 0,
       kills: 0, shots: 0, hits: 0, enemies: [], projectiles: [], leftToSpawn: 0, reloadTime: 0,
       grenadeAmmo: 1, grenadeReload: 0, weaponMode: 'rifle', credits: 0,
+      evacuation: 0, regroup: 0, reunited: false, hazards: [],
+      allies: SQUAD.map((member, index) => ({ ...member, cooldown: 3.0 + index * 0.65, supports: 0 })),
       levels: { rifle: 0, grenade: 0, turret: 0, bunker: 0 } });
     fireDelay = 0;
     turretTimers.fill(0);
+    strikeTimers.clear();
   }
 
   function beginWave(number) {
@@ -63,6 +146,10 @@ export function createGame(random = Math.random) {
     state.leftToSpawn = WAVES[number - 1].types.length;
     spawnDelay = 0.50;
     turretTimers.fill(0.35);
+    strikeTimers.clear();
+    for (const [kind, strike] of Object.entries(STRIKES)) {
+      if (number >= strike.firstWave) strikeTimers.set(kind, strike.startsAt);
+    }
   }
 
   function start() {
@@ -84,7 +171,7 @@ export function createGame(random = Math.random) {
     if (level >= option.max || state.credits < price) return false;
     state.credits -= price;
     state.levels[id]++;
-    if (id === 'bunker') state.shield = Math.min(100, state.shield + 18);
+    if (id === 'bunker') state.shield = Math.min(MAX_DEFENSE, state.shield + STONEWALL_RESTORE);
     return true;
   }
 
@@ -94,18 +181,19 @@ export function createGame(random = Math.random) {
     return true;
   }
 
-  function addDrone() {
+  function addOpponent() {
     const wave = WAVES[state.wave - 1].types;
     const index = wave.length - state.leftToSpawn;
     const kind = wave[index];
-    const stats = DRONES[kind];
+    const stats = OPPONENTS[kind];
     const progress = state.wave - 1;
     const lane = LANES[(index + progress * 3) % LANES.length];
+    const height = stats.height * (0.97 + random() * 0.06);
     state.enemies.push({
-      ...stats, id: ++enemyId, kind, lane, x: lane, y: stats.height, z: SPAWN_Z, age: 0,
+      ...stats, id: ++enemyId, kind, lane, x: lane, y: trailHeight(SPAWN_Z) + height * 0.56, z: SPAWN_Z, age: 0,
       hp: stats.hp + Math.floor(progress / 3), speed: stats.speed * (1 + progress * 0.035),
       damage: stats.damage + Math.floor(progress * 0.6), attackTimer: 1.7,
-      height: stats.height + random() * 0.65, wobble: random() * Math.PI * 2,
+      height, moving: true, wobble: random() * Math.PI * 2,
     });
     state.leftToSpawn--;
     spawnDelay = Math.max(0.60, 1.34 - progress * 0.078);
@@ -117,44 +205,85 @@ export function createGame(random = Math.random) {
     return true;
   }
 
-  function damageEnemy(drone, amount) {
-    drone.hp -= amount;
-    if (drone.hp > 0) return false;
-    state.enemies.splice(state.enemies.indexOf(drone), 1);
+  function damageEnemy(opponent, amount) {
+    opponent.hp -= amount;
+    if (opponent.hp > 0) return false;
+    state.enemies.splice(state.enemies.indexOf(opponent), 1);
     state.kills++;
-    state.score += drone.points;
-    state.credits += Math.ceil(drone.points / 13);
+    state.score += opponent.points;
+    state.credits += Math.ceil(opponent.points / 13);
     return true;
   }
 
-  function damageCore(amount) {
-    state.shield = Math.max(0, state.shield - Math.ceil(amount * (1 - state.levels.bunker * 0.18)));
+  function damageDefense(amount) {
+    state.shield = Math.max(0, state.shield - Math.ceil(amount * (1 - state.levels.bunker * (STONEWALL_REDUCTION_PERCENT / 100))));
   }
 
-  function advanceDrones(dt, events) {
+  function advanceOpponents(dt, events) {
     for (let index = state.enemies.length - 1; index >= 0; index--) {
-      const drone = state.enemies[index];
-      drone.age += dt;
-      const firesAtRange = drone.kind === 'siege' || drone.kind === 'command';
-      const holding = firesAtRange && drone.z >= (drone.kind === 'command' ? -23 : -20);
-      if (!holding) drone.z += drone.speed * dt;
-      const distanceLeft = Math.max(0, (BREACH_Z - drone.z) / (BREACH_Z - SPAWN_Z));
-      const sway = drone.kind === 'striker' ? 1.55 : 0.54;
-      drone.x = drone.lane * (0.25 + distanceLeft * 0.75) + Math.sin(drone.age * 2.2 + drone.wobble) * sway;
-      drone.y = drone.height + Math.sin(drone.age * 3.4 + drone.wobble) * (drone.kind === 'striker' ? 0.70 : 0.32);
+      const opponent = state.enemies[index];
+      opponent.age += dt;
+      const firesAtRange = opponent.kind === 'siege' || opponent.kind === 'command';
+      const holding = firesAtRange && opponent.z >= (opponent.kind === 'command' ? -23 : -20);
+      opponent.moving = !holding;
+      if (opponent.moving) opponent.z += opponent.speed * dt;
+      const distanceLeft = Math.max(0, (BREACH_Z - opponent.z) / (BREACH_Z - SPAWN_Z));
+      const sway = opponent.kind === 'striker' ? 1.15 : 0.32;
+      opponent.x = opponent.lane * (0.25 + distanceLeft * 0.75) + Math.sin(opponent.age * 2.2 + opponent.wobble) * sway;
+      opponent.y = trailHeight(opponent.z) + opponent.height * 0.56;
       if (holding) {
-        drone.attackTimer -= dt;
-        if (drone.attackTimer <= 0) {
-          drone.attackTimer = drone.kind === 'command' ? 3.0 : 3.6;
-          damageCore(Math.round(drone.damage * 0.36));
-          events.push({ type: 'bombard', drone });
+        opponent.attackTimer -= dt;
+        if (opponent.attackTimer <= 0) {
+          opponent.attackTimer = opponent.kind === 'command' ? 3.0 : 3.6;
+          damageDefense(Math.round(opponent.damage * 0.36));
+          events.push({ type: 'bombard', opponent });
         }
-      } else if (drone.z >= BREACH_Z) {
+      } else if (opponent.z >= BREACH_Z) {
         state.enemies.splice(index, 1);
-        damageCore(drone.damage);
-        events.push({ type: 'breach', drone });
+        damageDefense(opponent.damage);
+        events.push({ type: 'breach', opponent });
       }
       if (!state.shield) break;
+    }
+  }
+
+  function advanceStrikes(dt, events) {
+    for (const [kind, time] of strikeTimers) {
+      const remaining = time - dt;
+      if (remaining > 0) {
+        strikeTimers.set(kind, remaining);
+        continue;
+      }
+      const { x, z, warningTime, repeatAfter } = STRIKES[kind];
+      state.hazards.push({ kind, progress: 0, warningTime, x, z, y: trailHeight(z) });
+      events.push({ type: 'strikeWarning', kind });
+      if (state.wave >= 7) strikeTimers.set(kind, repeatAfter);
+      else strikeTimers.delete(kind);
+    }
+    for (let index = state.hazards.length - 1; index >= 0; index--) {
+      const hazard = state.hazards[index];
+      hazard.progress = Math.min(1, hazard.progress + dt / hazard.warningTime);
+      if (hazard.progress < 1) continue;
+      state.hazards.splice(index, 1);
+      damageDefense(STRIKES[hazard.kind].damage + (state.wave >= 7 ? 2 : 0));
+      events.push({ type: 'strikeImpact', kind: hazard.kind, position: { x: hazard.x, y: hazard.y + .1, z: hazard.z } });
+    }
+  }
+
+  function advanceAllies(dt, events) {
+    for (const [index, ally] of state.allies.entries()) {
+      ally.cooldown = Math.max(0, ally.cooldown - dt);
+      if (ally.cooldown > 0) continue;
+      let target;
+      for (const opponent of state.enemies) {
+        if (opponent.z < -27 || Math.abs(opponent.x - ally.x) > 5.1) continue;
+        if (!target || opponent.z > target.z) target = opponent;
+      }
+      if (!target) continue;
+      ally.cooldown = ally.interval;
+      ally.supports++;
+      const destroyed = damageEnemy(target, 1);
+      events.push({ type: 'allySupport', index, opponent: target, destroyed });
     }
   }
 
@@ -163,14 +292,14 @@ export function createGame(random = Math.random) {
       turretTimers[index] -= dt;
       if (turretTimers[index] > 0) continue;
       let target;
-      for (const drone of state.enemies) {
-        if (drone.z < -38) continue;
-        if (!target || drone.z > target.z) target = drone;
+      for (const opponent of state.enemies) {
+        if (opponent.z < -38) continue;
+        if (!target || opponent.z > target.z) target = opponent;
       }
       if (!target) continue;
       turretTimers[index] = 0.83;
       const destroyed = damageEnemy(target, 2 + Number(state.wave >= 7));
-      events.push({ type: 'turretShot', index, drone: target, destroyed });
+      events.push({ type: 'turretShot', index, opponent: target, destroyed });
     }
   }
 
@@ -182,10 +311,10 @@ export function createGame(random = Math.random) {
       state.projectiles.splice(index, 1);
       const { end, radius, damage } = projectile;
       let hit = false;
-      for (const drone of [...state.enemies]) {
-        const distance = Math.hypot(end.x - drone.x, end.y - drone.y, end.z - drone.z);
-        if (distance > radius + drone.radius) continue;
-        damageEnemy(drone, Math.max(1, Math.round(damage * (1 - 0.58 * Math.min(distance / radius, 1)))));
+      for (const opponent of [...state.enemies]) {
+        const distance = Math.hypot(end.x - opponent.x, end.y - opponent.y, end.z - opponent.z);
+        if (distance > radius + opponent.radius) continue;
+        damageEnemy(opponent, Math.max(1, Math.round(damage * (1 - 0.58 * Math.min(distance / radius, 1)))));
         hit = true;
       }
       if (hit) state.hits++;
@@ -204,24 +333,36 @@ export function createGame(random = Math.random) {
         events.push({ type: 'loaded' });
       }
     }
+    if (state.phase === 'regroup') {
+      state.regroup = Math.min(1, state.regroup + dt / REGROUP_TIME);
+      if (state.regroup === 1) {
+        state.reunited = true;
+        state.phase = 'won';
+        events.push({ type: 'won' });
+      }
+    }
     if (state.phase !== 'wave') return events;
 
     spawnDelay -= dt;
-    if (state.leftToSpawn && spawnDelay <= 0) addDrone();
+    if (state.leftToSpawn && spawnDelay <= 0 && state.enemies.length < MAX_ACTIVE_OPPONENTS) addOpponent();
     advanceProjectiles(dt, events);
     advanceTurrets(dt, events);
-    advanceDrones(dt, events);
+    advanceAllies(dt, events);
+    advanceOpponents(dt, events);
+    advanceStrikes(dt, events);
     if (!state.shield) {
       state.phase = 'lost';
       state.leftToSpawn = 0;
       state.enemies.length = 0;
       state.projectiles.length = 0;
+      state.hazards.length = 0;
+      strikeTimers.clear();
       events.push({ type: 'lost' });
-    } else if (!state.leftToSpawn && !state.enemies.length && !state.projectiles.length) {
+    } else if (!state.leftToSpawn && !state.enemies.length && !state.projectiles.length && !state.hazards.length) {
       state.credits += 80 + state.wave * 5;
+      state.evacuation = Math.round(state.wave / WAVE_COUNT * 100);
       if (state.wave === WAVE_COUNT) {
-        state.phase = 'won';
-        events.push({ type: 'won' });
+        state.phase = 'regroup';
       } else {
         state.phase = 'intermission';
         events.push({ type: 'intermission' });
@@ -232,17 +373,17 @@ export function createGame(random = Math.random) {
 
   function target(origin, direction) {
     let best = null;
-    for (const drone of state.enemies) {
-      const x = drone.x - origin.x;
-      const y = drone.y - origin.y;
-      const z = drone.z - origin.z;
+    for (const opponent of state.enemies) {
+      const x = opponent.x - origin.x;
+      const y = opponent.y - origin.y;
+      const z = opponent.z - origin.z;
       const along = x * direction.x + y * direction.y + z * direction.z;
       if (along <= 0) continue;
-      const radiusSquared = drone.radius ** 2;
+      const radiusSquared = opponent.radius ** 2;
       const offsetSquared = Math.max(0, x * x + y * y + z * z - along * along);
       if (offsetSquared > radiusSquared) continue;
       const distance = Math.max(0.02, along - Math.sqrt(radiusSquared - offsetSquared));
-      if (!best || distance < best.distance) best = { drone, distance };
+      if (!best || distance < best.distance) best = { opponent, distance };
     }
     return best;
   }
@@ -256,17 +397,28 @@ export function createGame(random = Math.random) {
     const hit = target(origin, direction);
     if (!hit) return { type: 'miss', distance: 64, reloading };
     state.hits++;
-    const destroyed = damageEnemy(hit.drone, 1 + state.levels.rifle);
+    const destroyed = damageEnemy(hit.opponent, 1 + state.levels.rifle);
     return { type: destroyed ? 'destroyed' : 'hit', ...hit, reloading };
+  }
+
+  function distanceToTrail(origin, direction) {
+    let lastClearance = origin.y - trailHeight(origin.z);
+    if (lastClearance <= 0) return 0;
+    for (let distance = 4; distance <= 56; distance += 4) {
+      const z = origin.z + direction.z * distance;
+      const clearance = origin.y + direction.y * distance - trailHeight(z);
+      if (clearance <= 0) return distance - 4 + 4 * lastClearance / (lastClearance - clearance);
+      lastClearance = clearance;
+    }
+    return 56;
   }
 
   function launchGrenade(origin, direction) {
     if (state.phase !== 'wave' || !state.grenadeAmmo) return false;
     const hit = target(origin, direction);
-    const groundDistance = direction.y < -0.06 ? origin.y / -direction.y : Infinity;
-    const distance = Math.min(56, hit?.distance ?? groundDistance);
-    const end = hit ? {x: hit.drone.x, y: hit.drone.y, z: hit.drone.z} : {
-      x: origin.x + direction.x * distance, y: Math.max(0.15, origin.y + direction.y * distance),
+    const distance = Math.min(56, hit?.distance ?? distanceToTrail(origin, direction));
+    const end = hit ? {x: hit.opponent.x, y: hit.opponent.y, z: hit.opponent.z} : {
+      x: origin.x + direction.x * distance, y: trailHeight(origin.z + direction.z * distance) + .15,
       z: origin.z + direction.z * distance,
     };
     state.grenadeAmmo = 0;

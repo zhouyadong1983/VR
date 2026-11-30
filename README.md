@@ -1,10 +1,12 @@
 # VR 射击游戏项目
 
-「余烬要塞」是一个 3D 防守游戏原型。守住峡谷里的核心，撑过十波无人机攻势，利用波次之间的补给升级主武器和榴弹，部署自动防空炮和碉堡。项目目标设备为 HTC VIVE 头显、PPGun（枪身标识 `TR0118`）和 VIVE Tracker 2.0，使用 GitHub 进行版本控制。
+《狼牙山防守》是一个受 1941 年狼牙山掩护转移任务启发的 3D 游戏原型。玩家和四名匿名 AI 队友守在棋盘陀峰顶，对手沿下方山道上攻。守住十波、完成转移并让五人会合是游戏的虚构结局。项目目标设备为 HTC VIVE 头显、PPGun（枪身标识 `TR0118`）和 VIVE Tracker 2.0，使用 GitHub 进行版本控制。
+
+[史料与游戏改编说明](docs/LANGYASHAN.md)
 
 ## 本地试玩
 
-在 Windows 上双击 [`Start-VR.cmd`](Start-VR.cmd) 并保留启动窗口，可直接打开真机输入测试页。原型使用浏览器和随项目保存的 Three.js 0.180.0，可离线运行。Three.js 的许可文件位于 [`prototype/vendor/`](prototype/vendor/)。
+在 Windows 上双击 [`Start-VR.cmd`](Start-VR.cmd) 并保留启动窗口，可直接打开真机输入测试页。已有 PPGun 的玩家可先启动 SteamVR，再运行 [`Start-PPGun-VR.cmd`](Start-PPGun-VR.cmd) 打开游戏。原型使用浏览器和随项目保存的 Three.js 0.180.0，可离线运行。Three.js 的许可文件位于 [`prototype/vendor/`](prototype/vendor/)。
 
 在 Mac 上，在仓库根目录运行以下命令，然后打开 [本地试玩页](http://localhost:8127/)。
 
