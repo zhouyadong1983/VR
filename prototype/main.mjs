@@ -252,7 +252,7 @@ function frameDelta(time) {
   return lastTime ? Math.min(0.05, Math.max(0, (time - lastTime) / 1000)) : 0;
 }
 
-function updateFrame(time, { paused = false, heldAim, hint, ppGunView } = {}) {
+function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
   const dt = frameDelta(time);
   lastTime = time;
   const immersive = Boolean(xrSession);
@@ -284,7 +284,7 @@ function updateFrame(time, { paused = false, heldAim, hint, ppGunView } = {}) {
     if (feedbackTime <= 0) $('feedback').textContent = '';
   }
   updateHud();
-  arena.update(game.state, dt, time / 1000, aimed?.drone, immersive, hint, ppGunView);
+  arena.update(game.state, dt, time / 1000, aimed?.drone, xrView);
 }
 
 function desktopFrame(time) {
@@ -394,6 +394,23 @@ async function connectXR() {
       vrButton.disabled = false;
     }
   });
+}
+
+const PPGUN_PROMPTS = {
+  tracking: ['等待输入追踪', '检查电脑窗口'],
+  trigger: ['扳机未就绪', '检查电脑端绑定'],
+  near: ['对准橙色近靶', '稳住后扣扳机'],
+  far: ['对准蓝色远靶', '稳住后扣扳机'],
+  mount: ['平举并停稳', 'Tracker 朝上'],
+};
+
+function ppgunPrompt(input) {
+  if (input.usable) return;
+  if (!input.pose) return PPGUN_PROMPTS.tracking;
+  if (!input.actionsAvailable) return PPGUN_PROMPTS.trigger;
+  if (input.calibrationStep === 0) return PPGUN_PROMPTS.near;
+  if (input.calibrationStep === 1) return PPGUN_PROMPTS.far;
+  return PPGUN_PROMPTS.mount;
 }
 
 async function startImmersiveGame(session) {
@@ -521,15 +538,15 @@ async function startImmersiveGame(session) {
       }
       const rays = [];
       let heldAim;
-      let hint;
-      let ppGunView;
+      const xrView = { pose: viewerPose };
       let paused = session.visibilityState !== 'visible';
       arena.updateCommandBoard(game.state, paused ? null : viewerPose);
       if (ppGun && !paused) {
         movement.updateSetup();
         calibrationTargets ??= arena.placeCalibrationTargets(viewerPose);
         const input = ppGun.update(viewerPose, calibrationTargets);
-        hint = input.hint;
+        let hint = input.hint;
+        xrView.prompt = ppgunPrompt(input);
         paused = !input.usable;
         if (!paused && ['wave', 'intermission'].includes(game.state.phase)) {
           arena.movePlayer(movement.read(true), frameDelta(time), viewerPose);
@@ -564,7 +581,6 @@ async function startImmersiveGame(session) {
         const axis = input.steamAxis ? ' · HTC ' + input.physicalAxis +
           (input.calibrated ? ' = SteamVR ' : ' ↔ 待确认 ') + input.steamAxis : '';
         const status = '位姿 ' + tracked + ' · 扳机 ' + trigger + ' · 扣动 ' + (input.presses ?? '—') + axis;
-        ppGunView = { pose: viewerPose, status };
         const report = status + ' · 发射 ' + game.state.shots + (hint ? ' · ' + hint : '');
         if (ppGunStatus.textContent !== report) ppGunStatus.textContent = report;
         ppGunStatus.hidden = false;
@@ -582,7 +598,7 @@ async function startImmersiveGame(session) {
       }
       arena.updateCommandBoard(game.state, paused ? null : viewerPose, rays[0] ?? null, deploymentNotice);
       arena.updatePointers(rays);
-      updateFrame(time, { paused, heldAim, hint, ppGunView });
+      updateFrame(time, { paused, heldAim, xrView });
       drawStereo(viewerPose.views);
     }
 

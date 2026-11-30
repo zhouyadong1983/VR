@@ -56,7 +56,7 @@ export function weaponStatus(state) {
   return { name: grenade ? '榴弹' : '主武器', ammo, capacity, reloading, status };
 }
 
-export function defenseCard(state, option) {
+export function defenseCard(state, option, compact = false) {
   const { id, max } = option;
   const level = state.levels[id];
   const full = level >= max;
@@ -64,8 +64,9 @@ export function defenseCard(state, option) {
   const shortfall = price - state.credits;
   const isStructure = id === 'turret' || id === 'bunker';
   const reason = full ? (isStructure ? '已满额' : '已满级')
-    : shortfall > 0 ? '补给不足 · 缺 ' + shortfall : '';
-  const count = (isStructure ? '已部署 ' : '等级 ') + level + '/' + max;
+    : shortfall > 0 ? (compact ? '缺 ' : '补给不足 · 缺 ') + shortfall : '';
+  const count = level + '/' + max;
+  const countLabel = isStructure ? '已部署 ' : '等级 ';
   let effect = option.detail;
   let detail = '';
   if (id === 'turret') {
@@ -74,7 +75,21 @@ export function defenseCard(state, option) {
     effect = '立即回盾 +' + BUNKER_SHIELD_RESTORE + '（上限 ' + MAX_SHIELD + '%）';
     detail = '每座减伤 ' + BUNKER_REDUCTION_PERCENT + '% · 当前 ' + level * BUNKER_REDUCTION_PERCENT + '%';
   }
-  return { count, effect, detail, nextPrice: full ? '' : '下次 ' + price + ' 补给', reason };
+  if (compact) {
+    if (id === 'rifle') {
+      effect = '增伤 · 加快连发';
+      detail = '缩短装填';
+    } else if (id === 'grenade') {
+      effect = '增伤 · 扩大爆震';
+    } else if (id === 'turret') {
+      effect = '自动拦截';
+    } else if (id === 'bunker') {
+      effect = '回盾最多 +' + BUNKER_SHIELD_RESTORE;
+      detail = '每座减伤 ' + BUNKER_REDUCTION_PERCENT + '%';
+    }
+  }
+  const nextPrice = full ? '' : '下次 ' + price + (compact ? '' : ' 补给');
+  return { count: compact ? count : countLabel + count, effect, detail, nextPrice, reason };
 }
 
 export function createGame(random = Math.random) {
