@@ -1,26 +1,54 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createStereoDraw } from './xr-stereo.mjs';
 import { createPPGunModel, GRENADE_MUZZLE } from './ppgun-model.mjs';
-import { MAGAZINE_SIZE, WAVE_COUNT, WAVES, DEFENSES, TURRET_SITES, BUNKER_SITES, defensePrice } from './game.mjs';
+import { WAVES, DEFENSES, SQUAD, TURRET_SITES, BUNKER_SITES, STRIKES, defenseCard, remainingEnemies, strikeWarning, trailHeight, weaponStatus } from './game.mjs';
 
 const CYAN = 0x63fae6;
 const AMBER = 0xff8452;
 const WHITE = 0xffe6c0;
-const DRONE_COLORS = { scout: 0xffb364, striker: 0xff584e, heavy: 0xffda7c, siege: 0xd883ff, command: 0xff426d };
 const UP = new THREE.Vector3(0, 1, 0);
-const PLAYER_START = new THREE.Vector3(0, 1.04, 8.65);
-const PLATFORM_LIMITS = { left: -8.25, right: 8.25, front: 2.4, back: 15.5 };
+const PLAYER_START_Z = 8.65;
+const PLAYER_START = new THREE.Vector3(0, trailHeight(PLAYER_START_Z), PLAYER_START_Z);
+const PLATFORM_LIMITS = { left: -8.25, right: 8.25, front: 3.7, back: 15.5 };
 const WALK_SPEED = 1.65;
+const HUD_SIZE = { width: 768, height: 168 };
+const ALERT_SIZE = { width: 460, height: 90 };
+const BOARD_SIZE = { width: 780, height: 640 };
+const BOARD_CELLS = [
+  { x: 18, y: 90, w: 366, h: 181 }, { x: 396, y: 90, w: 366, h: 181 },
+  { x: 18, y: 282, w: 366, h: 181 }, { x: 396, y: 282, w: 366, h: 181 },
+  { x: 18, y: 532, w: 744, h: 90 },
+];
+const PHASE_PROMPTS = {
+  ready: ['队长，扣扳机开始', '历史启发 · 结局虚构'],
+  regroup: ['转移完成', '等待队友会合'],
+  won: ['五人已会合', '虚构结局 · 扣扳机重开'],
+  lost: ['演练未完成', '虚构分支 · 扣扳机重开'],
+};
 
-const blueMetal = new THREE.MeshLambertMaterial({ color: 0x31424a, flatShading: true });
-const darkMetal = new THREE.MeshLambertMaterial({ color: 0x262b30, flatShading: true });
-const stone = new THREE.MeshLambertMaterial({ color: 0x65605b, flatShading: true });
-const teal = new THREE.MeshBasicMaterial({ color: CYAN });
-const dimTeal = new THREE.MeshBasicMaterial({ color: 0x558d8c });
-const amber = new THREE.MeshBasicMaterial({ color: AMBER });
-const pale = new THREE.MeshBasicMaterial({ color: WHITE });
+const matte = color => new THREE.MeshLambertMaterial({ color, flatShading: true });
+const limestone = [matte(0x9b9687), matte(0x716d61), matte(0x817f75)];
+const valleyFloor = matte(0x5c5a4f);
+const autumn = [matte(0xc68b47), matte(0xb7633d), matte(0x9b9a4d), matte(0xccac59), matte(0x826544)];
+const wood = matte(0x5e4735);
+const skin = matte(0xc29673);
+const slate = matte(0x414c4c);
+const leather = matte(0x4e3b2d);
+const helmet = matte(0x6d6040);
+const cloth = matte(0xc3d4c9);
+const uniforms = {
+  ally: matte(0x617d83), scout: matte(0xae9361), striker: matte(0x9d7548),
+  heavy: matte(0x71553b), siege: matte(0x9a7964), command: matte(0x947344),
+};
+const terrainMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
+const teamCue = new THREE.MeshBasicMaterial({ color: 0xffd68e });
 const boxGeometry = new THREE.BoxGeometry();
 const rockGeometry = new THREE.IcosahedronGeometry(1, 0);
+const headGeometry = new THREE.IcosahedronGeometry(.146, 1);
+const helmetGeometry = new THREE.CylinderGeometry(.127, .196, .18, 7);
+const capGeometry = new THREE.CylinderGeometry(.163, .170, .105, 6);
+const trunkGeometry = new THREE.CylinderGeometry(.043, .087, 1.36, 5);
+const cueGeometry = new THREE.OctahedronGeometry(.105);
 
 function mesh(parent, geometry, material, x, y, z) {
   const object = new THREE.Mesh(geometry, material);
@@ -61,12 +89,12 @@ function buildSky(scene) {
           vec3 n = normalize(worldPoint);
           vec3 sunDirection = normalize(vec3(0.27, 0.18, -1.0));
           float sunDot = max(dot(n, sunDirection), 0.0);
-          vec3 sky = mix(vec3(0.28, 0.34, 0.42), vec3(0.027, 0.057, 0.11), smoothstep(-0.06, 0.47, n.y));
-          sky += pow(sunDot, 26.0) * vec3(0.34, 0.13, 0.055);
+          vec3 sky = mix(vec3(0.67, 0.69, 0.66), vec3(0.23, 0.34, 0.44), smoothstep(-0.06, 0.47, n.y));
+          sky += pow(sunDot, 26.0) * vec3(0.21, 0.12, 0.061);
           float haze = sin(n.x * 22.0 + sin(n.z * 10.0)) * 0.5 + 0.5;
           sky += vec3(0.135, 0.14, 0.16) * haze * exp(-abs(n.y - 0.19) * 18.0);
           float disc = smoothstep(0.9979, 0.9981, sunDot);
-          sky = mix(sky, vec3(1.0, 0.70, 0.39), disc);
+          sky = mix(sky, vec3(1.0, 0.91, 0.68), disc);
           gl_FragColor = vec4(sky, 1.0);
         }`,
     }),
@@ -75,161 +103,325 @@ function buildSky(scene) {
   scene.add(sky);
 }
 
+function facetedSurface(parent, triangles) {
+  const positions = [];
+  const colors = [];
+  const color = new THREE.Color();
+  for (const [a, b, c, shade] of triangles) {
+    positions.push(...a, ...b, ...c);
+    color.setHex(shade);
+    for (let vertex = 0; vertex < 3; vertex++) colors.push(color.r, color.g, color.b);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.computeVertexNormals();
+  return mesh(parent, geometry, terrainMaterial, 0, 0, 0);
+}
+
+function limestonePeak(parent, rand, [x, z, width, depth, height, lean]) {
+  const layers = [[-22, 1.0], [-3, .88], [height * .36, .61], [height * .72, .36], [height, .055]];
+  const ring = layers.map(([level, radius], tier) => Array.from({length: 8}, (_, side) => {
+    const angle = (side + .33) * Math.PI / 4;
+    const jut = radius * (.77 + rand() * .54);
+    return [x + Math.cos(angle) * width * jut + tier * lean,
+      level + (rand() - .5) * (tier === 4 ? 1.15 : 4.6),
+      z + Math.sin(angle) * depth * jut + tier * .55];
+  }));
+  const colors = [0x726d61, 0x8c8678, 0xa09b8d, 0x686962, 0x858573, 0xb0a79a, 0x7d786c];
+  const triangles = [];
+  for (let tier = 0; tier < ring.length - 1; tier++) {
+    for (let side = 0; side < 8; side++) {
+      const next = (side + 1) % 8;
+      const shade = (side * 3 + tier) % colors.length;
+      triangles.push([ring[tier][side], ring[tier + 1][side], ring[tier][next], colors[shade]]);
+      triangles.push([ring[tier][next], ring[tier + 1][side], ring[tier + 1][next], colors[(shade + 1) % colors.length]]);
+    }
+  }
+  for (let side = 1; side < 7; side++) triangles.push([ring[4][0], ring[4][side], ring[4][side + 1], 0xada695]);
+  const peak = facetedSurface(parent, triangles);
+  peak.name = 'Faceted limestone peak';
+}
+
+function buildStoneWall(parent, rand, x, y, z, width, rows = 2) {
+  const wall = new THREE.Group();
+  wall.position.set(x, y, z);
+  parent.add(wall);
+  for (let row = 0; row < rows; row++) {
+    const count = Math.max(3, Math.round(width / .48));
+    for (let piece = 0; piece < count; piece++) {
+      const stone = mesh(wall, rockGeometry, limestone[(row + piece) % limestone.length],
+        width * ((piece + .5) / count - .5) + (rand() - .5) * .12, .12 + row * .226, (rand() - .5) * .12);
+      stone.scale.set(.30 + rand() * .11, .17 + rand() * .055, .25 + rand() * .13);
+      stone.rotation.y = rand() * Math.PI;
+    }
+  }
+  return wall;
+}
+
 function buildTerrain(scene) {
   const rand = randomSequence();
-  const floor = new THREE.MeshLambertMaterial({ color: 0x364151 });
-  box(scene, floor, 0, -0.26, -41, 180, 0.5, 175);
-  box(scene, darkMetal, 0, 0.005, -23, 9, 0.07, 54);
-  box(scene, blueMetal, 0, 0.055, 9, 19, 1.8, 15);
-  box(scene, darkMetal, 0, 0.96, 9, 19.2, 0.16, 15.2);
-  for (const z of [3, 6, 9, 12, 15]) {
-    for (const x of [-6.8, -2.25, 2.25, 6.8]) {
-      box(scene, blueMetal, x, 1.045, z, 4.36, 0.021, 2.87);
-      box(scene, dimTeal, x, 1.060, z - 1.3, 0.48, 0.012, 0.055);
+  const ridge = new THREE.Group();
+  ridge.name = 'Qipantuo ridge and footpath';
+  scene.add(ridge);
+  box(ridge, valleyFloor, 0, -23.5, -39, 185, 1, 177);
+  const sections = [[-70,-1.5,15],[-65,-1.5,15],[-49,0,11],[-39,-2.7,10.4],[-28,1.25,9.6],[-18,-1.25,8],[-9,0,6.3],
+    [-3,1.0,6.75],[3.5,0,10.6],[10,0,10.5],[18,-.4,10.8],[22,2.0,8.5]];
+  const edges = [-1,-.72,-.43,.43,.72,1];
+  const rows = sections.map(([z,center,width]) => edges.map(edge =>
+    [center + edge * width, trailHeight(z), z]));
+  const route = [];
+  for (let row = 0; row < rows.length - 1; row++) {
+    for (let col = 0; col < edges.length - 1; col++) {
+      const a = rows[row][col], b = rows[row + 1][col], c = rows[row + 1][col + 1], d = rows[row][col + 1];
+      const colors = col === 2 ? [0x9d9077,0xa99b80] : [0x78755a,0x81755b];
+      route.push([a,b,c,colors[row % 2]],[a,c,d,colors[(row + 1) % 2]]);
+    }
+    for (const col of [0, edges.length - 1]) {
+      const a = rows[row][col], b = rows[row + 1][col];
+      const outward = col === 0 ? -1 : 1;
+      const c = [b[0] + 3.5 * outward, -22, b[2] + 1.3];
+      const d = [a[0] + 2.3 * outward, -22, a[2]];
+      route.push([a,b,c,0x746d5d],[a,c,d,row % 2 ? 0x8b8473 : 0x66645b]);
+    }
+  }
+  const mountainsidePath = facetedSurface(ridge, route);
+  mountainsidePath.name = 'Summit and descending footpath';
+
+  const peaks = [
+    [-37,-101,24,16,25,.9], [-15,-94,18,13,26,.9], [4,-98,15,14,28,-.7], [24,-94,18,18,26,-.55],
+    [40,-86,21,16,24,-.8], [-21,-60,13,15,26,.85], [-38,-55,14,12,24,1.3], [24,-55,12,15,28,-.9],
+    [40,-49,14,13,34,-1.1], [-19,-31,8,13,18,-.45], [18,-30,8,13,19,.52],
+    [-15,-12,5,7,7.5,-.05], [17,-13,7,8,10.0,.19],
+  ];
+  for (const info of peaks) limestonePeak(ridge, rand, info);
+  for (let i=0; i<65; i++) {
+    const z = 17 - rand() * 74;
+    const side = i % 2 ? -1 : 1;
+    const x = side * (2.0 + rand() * (z > 0 ? 7.5 : 5.5));
+    const stone = mesh(ridge, rockGeometry, limestone[i % 3], x, trailHeight(z) + .036, z);
+    const size = .05 + rand() * (Math.abs(x) > 5 ? .44 : .17);
+    stone.scale.set(size * 1.5, size * .42, size * (1 + rand()));
+    stone.rotation.y = rand() * Math.PI;
+  }
+  for (let i=0; i<27; i++) {
+    const side = i % 2 ? 1 : -1;
+    const z = 13 - i * 2.47;
+    const x = side * (Math.max(z > 0 ? 8.5 : 6.8, 5 + Math.abs(z)*.085) + rand()*3.8);
+    const y = trailHeight(z) - .12;
+    const size = .82 + rand() * 1.03;
+    mesh(ridge, trunkGeometry, wood, x, y + size*.67, z).scale.set(size, size, size);
+    for (const [dx, dy, dz] of [[-.33,1.55,.1],[.27,1.76,-.1],[-.05,2.01,-.19]]) {
+      const crown = mesh(ridge, rockGeometry, autumn[(i+Math.round(dy*4))%autumn.length], x+dx*size, y+dy*size, z+dz*size);
+      crown.scale.set(size*.73, size*.57, size*.64);
+      crown.rotation.y = rand() * Math.PI;
     }
   }
   for (const side of [-1, 1]) {
-    box(scene, blueMetal, side * 9.12, 1.31, 8.55, 0.44, 0.53, 13.7);
-    for (const z of [2.05, 5.2, 8.55, 11.9, 15.4]) {
-      box(scene, darkMetal, side * 9.08, 1.59, z, 0.62, 1.1, 0.55);
-      box(scene, amber, side * 9.08, 2.16, z, 0.3, 0.09, 0.30);
-    }
-    for (const z of [-31, -54, -74]) {
-      box(scene, darkMetal, side * 14.1, 4.9, z, 3.8, 10.8, 4.5);
-      box(scene, blueMetal, side * 14.1, 9.1, z, 4.8, 0.7, 5.4);
-      box(scene, teal, side * 12.12, 6.0, z, 0.09, 3.4, 0.16);
-    }
-    box(scene, dimTeal, side * 3.85, 0.055, -24, 0.07, 0.045, 52);
-    box(scene, teal, side * 8.4, 1.06, 8, 0.1, 0.03, 13);
-    box(scene, teal, side * 5.85, 1.07, 2.3, 4.8, 0.025, 0.065);
-    for (let z = -48; z <= 0; z += 4) {
-      box(scene, z >= -12 ? amber : dimTeal, side * 3.45, 0.07, z, 0.19, 0.025, 1.6);
-    }
-    for (let index = 0; index < 24; index++) {
-      const x = side * (12 + rand() * 28);
-      const z = -2 - rand() * 75;
-      const scale = 1.5 + rand() * 8;
-      const rock = mesh(scene, rockGeometry, stone, x, -0.8, z);
-      rock.scale.set(scale * 1.3, scale * (0.6 + rand()), scale * (0.7 + rand()));
-      rock.rotation.y = rand() * Math.PI;
-    }
-    for (let index = 0; index < 5; index++) {
-      const x = side * (9 + index * 3.9);
-      const z = -25 - index * 6;
-      const towerHeight = 3.6 + rand() * 3;
-      box(scene, blueMetal, x, towerHeight / 2, z, 1.35, towerHeight, 1.45);
-      box(scene, darkMetal, x, towerHeight, z, 2, 0.32, 1.8);
-      box(scene, pale, x, towerHeight + 0.32, z, 0.11, 0.52, 0.11);
-      box(scene, amber, x, towerHeight - 0.35, z + 0.75, 0.72, 0.095, 0.04);
-    }
-    for (let index = 0; index < 8; index++) {
-      const x = side * (4.8 + index * 0.74);
-      const z = -5.4 - index * 0.35;
-      const barricade = box(scene, index % 2 ? blueMetal : darkMetal, x, 0.65, z, 0.71, 1.3, 1.45);
-      barricade.rotation.y = side * 0.18;
-      box(scene, amber, x, 1.33, z, 0.31, 0.04, 0.17);
-    }
+    buildStoneWall(ridge, rand, side * 4.35, trailHeight(5.2), 5.2, 3.5, 2);
+    buildStoneWall(ridge, rand, side * 5.0, trailHeight(-9.1), -9.1, 2.8);
+    const edge = buildStoneWall(ridge, rand, side * 8.85, trailHeight(9), 8.7, 7.0, 1);
+    edge.rotation.y = Math.PI / 2;
   }
-  for (let index = 0; index < 12; index++) {
-    box(scene, dimTeal, 0, 0.048, -index * 3.8 - 3, 0.075, 0.015, 1.6);
-  }
-  box(scene, dimTeal, 0, 0.06, -9, 8.4, 0.025, 0.07);
 }
 
-function buildCore(scene) {
-  const housing = mesh(scene, new THREE.CylinderGeometry(1.28, 1.62, 0.58, 8), blueMetal, 0, 0.35, -8.1);
-  housing.rotation.y = Math.PI / 8;
-  const plinth = mesh(scene, new THREE.CylinderGeometry(1.06, 1.06, 0.1, 8), dimTeal, 0, 0.68, -8.1);
-  plinth.rotation.y = housing.rotation.y;
-  const material = new THREE.MeshBasicMaterial({ color: CYAN });
-  const crystal = mesh(scene, new THREE.OctahedronGeometry(0.64), material, 0, 1.66, -8.1);
-  crystal.scale.y = 1.58;
-  const cage = mesh(scene, new THREE.IcosahedronGeometry(1.07, 0),
-    new THREE.MeshBasicMaterial({ color: CYAN, wireframe: true, transparent: true, opacity: 0.33 }),
-    0, 1.65, -8.1);
-  cage.scale.y = 1.3;
-  for (const radius of [1.65, 2.16]) {
-    const ring = mesh(scene, new THREE.TorusGeometry(radius, 0.022, 6, 48), dimTeal, 0, 0.055, -8.1);
-    ring.rotation.x = -Math.PI / 2;
-  }
-  return { crystal, cage, material };
+function nameBadge(name) {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 192, height: 54 });
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#152629';
+  context.fillRect(0, 0, 192, 54);
+  context.fillStyle = '#e0eee7';
+  context.font = 'bold 37px sans-serif';
+  context.textAlign = 'center';
+  context.fillText(name, 96, 41);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map, fog: false }));
+  badge.scale.set(.77, .217, 1);
+  return badge;
 }
 
-const bodyGeometry = new THREE.IcosahedronGeometry(0.88, 1);
-const lensGeometry = new THREE.OctahedronGeometry(0.25);
-const outlineGeometry = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.9, 1.03, 0.74));
-const droneMaterials = Object.fromEntries(Object.entries(DRONE_COLORS).map(([kind, color]) => [
-  kind, { light: new THREE.MeshBasicMaterial({ color }), outline: new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.4 }) },
-]));
-
-function buildDrone(kind) {
-  const object = new THREE.Group();
-  const { light, outline } = droneMaterials[kind];
-  const body = mesh(object, bodyGeometry, blueMetal, 0, 0, 0);
-  body.scale.set(0.8, 0.56, 0.62);
-  mesh(object, lensGeometry, light, 0, 0, 0.47);
-  for (const side of [-1, 1]) {
-    const wing = box(object, darkMetal, side * 0.58, 0, -0.08, 0.63, 0.18, 0.55);
-    wing.rotation.z = side * 0.18;
-    box(object, light, side * 0.68, -0.025, 0.22, 0.32, 0.055, 0.04);
+function buildPerson(kind, name) {
+  const root = new THREE.Group();
+  root.name = name ? '队友 · ' + name : '地面人形对手 · ' + kind;
+  const ally = Boolean(name);
+  const coat = ally ? uniforms.ally : uniforms[kind];
+  const shoulder = kind === 'heavy' ? 1.23 : kind === 'striker' ? .88 : 1;
+  const body = box(root, coat, 0, 1.13, 0, .50 * shoulder,.62,.29);
+  body.name = 'Torso';
+  const hip = box(root, ally ? slate : coat, 0, .82, 0, .43,.20,.25);
+  hip.name = 'Hips';
+  const head = mesh(root, headGeometry, skin, 0, 1.59, 0);
+  head.name = 'Head';
+  const hat = mesh(root, ally ? capGeometry : helmetGeometry, ally ? slate : helmet, 0, 1.73, 0);
+  hat.name = ally ? 'Cloth cap' : 'Round helmet';
+  if (ally) {
+    box(root, slate, 0, 1.68, -.11, .29,.048,.22);
+    box(root, cloth, .20, 1.31, -.142, .12,.14,.028);
+  } else {
+    box(root, leather, 0, 1.16, -.153, .41,.063,.029);
+    if (kind === 'command' || kind === 'siege') box(root, leather, 0, 1.22, .18, .36,.45,.17);
   }
-  if (kind === 'heavy' || kind === 'command') {
-    for (const side of [-1, 1]) {
-      box(object, blueMetal, side * 0.74, 0.16, 0.10, 0.49, 0.42, 0.81);
-      box(object, light, side * 0.76, 0.20, 0.52, 0.18, 0.09, 0.04);
+  const legs = [];
+  const arms = [];
+  for (const side of [-1,1]) {
+    const leg = new THREE.Group();
+    leg.name = side < 0 ? 'Left leg' : 'Right leg';
+    leg.position.set(side*.14,.78,0);
+    root.add(leg);
+    box(leg, coat, 0,-.28,0,.20,.56,.22);
+    box(leg, leather, 0,-.65,-.054,.20,.22,.30);
+    legs.push(leg);
+    const arm = new THREE.Group();
+    arm.name = side < 0 ? 'Left arm' : 'Right arm';
+    arm.position.set(side*.323*shoulder,1.35,0);
+    root.add(arm);
+    box(arm, coat, 0,-.23,0,.18,.43,.20);
+    box(arm, skin, 0,-.47,0,.117,.125,.122);
+    arms.push(arm);
+  }
+  root.userData = { kind, legs, arms };
+  if (ally) {
+    const badge = nameBadge(name);
+    badge.position.y = 1.94;
+    root.add(badge);
+    root.userData.badge = badge;
+    const cue = mesh(root, cueGeometry, teamCue, 0, 2.27, 0);
+    cue.name = '队友支援反馈';
+    cue.visible = false;
+    root.userData.cue = cue;
+  }
+  return root;
+}
+
+function walkPerson(person, step, stride) {
+  const swing = Math.sin(step) * stride;
+  for (const [index, leg] of person.userData.legs.entries()) {
+    leg.rotation.x = swing * (index ? 1 : -1);
+    person.userData.arms[index].rotation.x = -leg.rotation.x * .72;
+  }
+}
+
+function buildStrikeVisuals(scene) {
+  const aircraft = new THREE.Group();
+  aircraft.name = 'Game aircraft';
+  scene.add(aircraft);
+  const planePaint = matte(0x495b56);
+  const wingPaint = matte(0x777d61);
+  const body = mesh(aircraft, rockGeometry, planePaint, 0, 0, 0);
+  body.scale.set(2.2, .36, .36);
+  const wings = box(aircraft, wingPaint, .12, .02, 0, .95, .12, 4.36);
+  wings.rotation.y = -.11;
+  box(aircraft, wingPaint, -1.45, .04, 0, .52, .10, 1.76);
+  const tail = box(aircraft, planePaint, -1.61, .27, 0, .50, .57, .10);
+  tail.rotation.z = -.25;
+  mesh(aircraft, rockGeometry, matte(0x9aa392), .55, .29, 0).scale.set(.64,.20,.27);
+  aircraft.rotation.x = .29;
+
+  const payload = mesh(scene, rockGeometry, new THREE.MeshBasicMaterial({ color: 0xf5cf82 }), 0, 0, 0);
+  payload.name = 'Falling arcade marker';
+  payload.scale.set(.24,.43,.24);
+  const source = new THREE.Group();
+  source.name = 'Distant artillery silhouette';
+  source.position.set(3.08, trailHeight(-33.5), -33.5);
+  scene.add(source);
+  const dark = matte(0x473f31);
+  box(source, dark, 0, .26, 0, 1.06, .49, 1.17);
+  box(source, dark, .22, .60, .40, .32, .24, 1.48).rotation.x = -.3;
+  mesh(source, rockGeometry, limestone[1], -.61, .25, .15).scale.set(.49,.38,.43);
+  const flash = mesh(source, rockGeometry, new THREE.MeshBasicMaterial({ color: 0xffa24b }), .23, .85, 1.23);
+  flash.name = 'Distant artillery flash';
+  const bolt = mesh(scene, rockGeometry, new THREE.MeshBasicMaterial({ color: 0xffaa63 }), 0, 0, 0);
+  bolt.name = 'Artillery arcade marker';
+  bolt.scale.set(.14,.14,.28);
+
+  const warnings = Object.fromEntries(Object.entries(STRIKES).map(([kind, strike]) => {
+    const color = kind === 'air' ? 0xffdd73 : 0xff9b58;
+    const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, depthWrite: false });
+    const ring = mesh(scene, new THREE.RingGeometry(.97, 1.28, kind === 'air' ? 24 : 4), material,
+      strike.x, trailHeight(strike.z) + .075, strike.z);
+    ring.name = kind + ' ground warning';
+    const slope = (trailHeight(strike.z + 1) - trailHeight(strike.z - 1)) / 2;
+    ring.rotation.x = -Math.PI / 2 - Math.atan(slope);
+    ring.visible = false;
+    return [kind, ring];
+  }));
+  return { aircraft, payload, source, flash, bolt, warnings };
+}
+
+function updateStrikeVisuals(visuals, state) {
+  const { aircraft, payload, source, flash, bolt, warnings } = visuals;
+  const air = state.hazards.find(hazard => hazard.kind === 'air');
+  const artillery = state.hazards.find(hazard => hazard.kind === 'artillery');
+  aircraft.visible = Boolean(air);
+  payload.visible = Boolean(air && air.progress > .42);
+  source.visible = state.wave >= STRIKES.artillery.firstWave && state.phase !== 'ready';
+  flash.visible = Boolean(artillery && artillery.progress < .24);
+  bolt.visible = Boolean(artillery && artillery.progress > .16);
+  if (air) {
+    aircraft.position.set(THREE.MathUtils.lerp(-17.5, 17.5, air.progress), 6.45, -27);
+    if (payload.visible) {
+      const drop = (air.progress - .42) / .58;
+      payload.position.set(THREE.MathUtils.lerp(-2.8, air.x, drop),
+        THREE.MathUtils.lerp(6.3, air.y + .2, drop), THREE.MathUtils.lerp(-27, air.z, drop));
+      payload.rotation.z = drop * 3;
     }
   }
-  if (kind === 'siege' || kind === 'command') {
-    const halo = mesh(object, new THREE.TorusGeometry(kind === 'command' ? 1.28 : 0.91, 0.044, 6, 26), light, 0, 0, -0.15);
-    halo.rotation.x = Math.PI / 2.4;
-    box(object, light, 0, -0.4, 0.38, 0.32, 0.14, 0.3);
+  if (artillery && bolt.visible) {
+    const approach = (artillery.progress - .16) / .84;
+    bolt.position.set(THREE.MathUtils.lerp(source.position.x, artillery.x, approach),
+      THREE.MathUtils.lerp(source.position.y + .85, artillery.y + .25, approach) + Math.sin(approach * Math.PI) * 3.4,
+      THREE.MathUtils.lerp(source.position.z + 1.2, artillery.z, approach));
   }
-  object.add(new THREE.LineSegments(outlineGeometry, outline));
-  const scale = { heavy: 1.38, striker: 0.8, siege: 1.45, command: 2.05 }[kind] ?? 1;
-  object.scale.setScalar(scale);
-  return object;
+  for (const [kind, ring] of Object.entries(warnings)) {
+    const hazard = kind === 'air' ? air : artillery;
+    ring.visible = Boolean(hazard);
+    if (hazard) ring.material.opacity = .76 + Math.sin(hazard.progress * Math.PI * 3) * .17;
+  }
 }
 
-function drawXRPanel(context, state, hint, status) {
-  const prompts = {
-    ready: ['余烬要塞', '扣动扳机开始防守'],
-    wave: [WAVES[state.wave - 1]?.name ?? '', state.weaponMode === 'grenade'
-      ? '榴弹单发 · 每发自动装填 · Grip 或 G 切换'
-      : '主武器长按连发 · Grip 或 G 切换榴弹'],
-    intermission: ['波次间部署', '瞄准部署面板，扣扳机选择'],
-    won: ['要塞守住了', '扣动扳机重新部署'],
-    lost: ['核心已失守', '扣动扳机重新部署'],
-  };
-  context.clearRect(0, 0, 768, 218);
-  context.fillStyle = '#111b22';
-  context.fillRect(0, 0, 768, 218);
-  context.fillStyle = '#68efdb';
-  context.fillRect(0, 0, 768, 5);
-  context.font = '600 24px sans-serif';
-  const ammo = state.weaponMode === 'grenade' ? '榴弹 ' + state.grenadeAmmo + '/1' : '弹药 ' + state.ammo + '/' + MAGAZINE_SIZE;
-  const stats = '护盾 ' + state.shield + '%     波次 ' + state.wave + '/' + WAVE_COUNT + '     ' + ammo + '     补给 ' + state.credits;
-  context.fillText(stats, 30, status ? 40 : 50);
-  context.fillStyle = '#f7f1dc';
-  context.font = status ? '800 42px sans-serif' : '800 52px sans-serif';
-  context.fillText(prompts[state.phase][0], 30, status ? 96 : 121);
-  context.fillStyle = '#c5d2d3';
-  context.font = '28px sans-serif';
-  context.fillText(hint || prompts[state.phase][1], 30, status ? 146 : 180, 708);
-  if (status) {
-    context.fillStyle = '#8fe5d9';
-    context.font = '600 24px sans-serif';
-    context.fillText(status + ' · 发射 ' + state.shots, 30, 190, 708);
+function drawXRPanel(context, state, weapon, remaining, prompt) {
+  const { width, height } = HUD_SIZE;
+  context.fillStyle = '#0d1720';
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = '#6ee7d2';
+  context.fillRect(0, 0, width, 5);
+  context.fillStyle = '#fff6df';
+  context.font = '800 66px sans-serif';
+  const message = prompt ?? PHASE_PROMPTS[state.phase];
+  if (message) {
+    context.fillText(message[0], 26, 73);
+    context.fillStyle = '#a7eee2';
+    context.font = '600 44px sans-serif';
+    context.fillText(message[1], 26, 143);
+    return;
   }
+
+  context.fillText(weapon.name + ' ' + weapon.ammo + '/' + weapon.capacity, 26, 73);
+  context.fillStyle = weapon.reloading ? '#ffd29e' : '#a7eee2';
+  context.font = '750 48px sans-serif';
+  context.textAlign = 'right';
+  context.fillText(weapon.status, width - 26, 73);
+  context.textAlign = 'left';
+
+  context.fillStyle = state.shield <= 30 ? '#ffd29e' : '#e2efee';
+  context.font = '700 43px sans-serif';
+  context.fillText('防线 ' + state.shield + '%', 26, 143);
+  context.fillStyle = '#e2efee';
+  context.fillText('余敌 ' + remaining, 310, 143);
+  context.textAlign = 'right';
+  context.fillText('第 ' + state.wave + ' 波', width - 26, 143);
+  context.textAlign = 'left';
 }
 
 export function createArena(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2(0x455468, 0.012);
-  scene.add(new THREE.HemisphereLight(0xc9e6ff, 0x414f69, 2.70));
-  const sun = new THREE.DirectionalLight(0xffbf8c, 2.1);
-  sun.position.set(5, 10, -18);
+  scene.fog = new THREE.FogExp2(0xa5a195, 0.011);
+  scene.add(new THREE.HemisphereLight(0xe9f2f4, 0x6d5d48, 2.30));
+  const sun = new THREE.DirectionalLight(0xffe0b8, 2.15);
+  sun.position.set(14, 18, -21);
   scene.add(sun);
 
   const camera = new THREE.PerspectiveCamera(53, 1, 0.055, 170);
@@ -239,11 +431,18 @@ export function createArena(canvas) {
   scene.add(rig);
   rig.add(camera);
   camera.position.set(0, 2.18, 0);
-  camera.lookAt(0, 1.45, -15.35);
+  camera.lookAt(0, -3.45, -22);
 
   buildSky(scene);
   buildTerrain(scene);
-  const core = buildCore(scene);
+  const strikeVisuals = buildStrikeVisuals(scene);
+  const allies = SQUAD.map(member => {
+    const person = buildPerson('ally', member.name);
+    person.position.set(member.x, trailHeight(member.z), member.z);
+    person.rotation.y = member.x * .061;
+    scene.add(person);
+    return { person, pulse: 0 };
+  });
   const ppGunModel = createPPGunModel();
   scene.add(ppGunModel);
   const modelFacing = new THREE.Matrix4();
@@ -262,33 +461,24 @@ export function createArena(canvas) {
     return mark;
   });
 
-  const dronemeshes = new Map();
+  const opponentMeshes = new Map();
+  const spareOpponents = new Map();
   const grenadeMeshes = new Map();
   const projectileGeometry = new THREE.IcosahedronGeometry(0.105, 1);
   const explosionGeometry = new THREE.SphereGeometry(1, 16, 10);
   const grenadeMaterial = new THREE.MeshBasicMaterial({ color: 0xffc46b, fog: false });
-  const turrets = TURRET_SITES.map(({ x, y, z }) => {
-    const mount = new THREE.Group();
-    mount.position.set(x, y, z);
-    scene.add(mount);
-    box(mount, blueMetal, 0, -0.13, 0, 1.24, 0.3, 1.22);
-    const head = new THREE.Group();
-    mount.add(head);
-    box(head, darkMetal, 0, 0, 0, 0.81, 0.48, 0.84);
-    for (const side of [-1, 1]) box(head, blueMetal, side * 0.24, 0.04, -0.56, 0.16, 0.16, 1.46);
-    box(head, teal, 0, 0.13, -0.41, 0.16, 0.10, 0.025);
+  const buildRandom = randomSequence();
+  const supportPosts = TURRET_SITES.map(({ x, y, z }) => {
+    const mount = buildStoneWall(scene, buildRandom, x, trailHeight(z), z - .4, 2.1);
+    const signal = mesh(mount, cueGeometry, teamCue, 0, y - trailHeight(z) + .55, 0);
+    signal.visible = false;
     mount.visible = false;
-    return { mount, head };
+    return { mount, signal, origin: new THREE.Vector3(x, y + .35, z), pulse: 0 };
   });
-  const bunkers = BUNKER_SITES.map(({ x, y, z }) => {
-    const object = new THREE.Group();
-    object.position.set(x, y, z);
-    scene.add(object);
-    box(object, blueMetal, 0, 0.55, 0, 2.7, 1.10, 1.91);
-    box(object, darkMetal, 0, 1.12, -0.14, 2.94, 0.28, 2.08);
-    box(object, teal, 0, 0.77, 0.968, 1.65, 0.10, 0.018);
-    object.visible = false;
-    return object;
+  const stonewalls = BUNKER_SITES.map(({ x, z }) => {
+    const wall = buildStoneWall(scene, buildRandom, x, trailHeight(z), z, 2.6, 3);
+    wall.visible = false;
+    return wall;
   });
   const effects = [];
   const raycaster = new THREE.Raycaster();
@@ -296,30 +486,38 @@ export function createArena(canvas) {
   const tracerGeometry = new THREE.CylinderGeometry(0.039, 0.025, 1, 8);
   const flashGeometry = new THREE.IcosahedronGeometry(0.046, 0);
   const particleGeometry = new THREE.OctahedronGeometry(0.075);
-  const panelCanvas = Object.assign(document.createElement('canvas'), { width: 768, height: 218 });
+  const panelCanvas = Object.assign(document.createElement('canvas'), HUD_SIZE);
   const context = panelCanvas.getContext('2d');
   const texture = new THREE.CanvasTexture(panelCanvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const panel = mesh(rig, new THREE.PlaneGeometry(3.85, 1.09),
-    new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, fog: false }), 0, 3.11, -9.65);
+  const panel = mesh(rig, new THREE.PlaneGeometry(1.05, 0.235),
+    new THREE.MeshBasicMaterial({ map: texture, fog: false, transparent: true, depthTest: false, depthWrite: false }), 0, 0, 0);
   panel.name = 'VR status panel';
+  // Draw the panels after translucent scenery and effects.
+  panel.renderOrder = 2;
   panel.visible = false;
   let panelKey = '';
-  const boardCanvas = Object.assign(document.createElement('canvas'), { width: 820, height: 570 });
+  const alertCanvas = Object.assign(document.createElement('canvas'), ALERT_SIZE);
+  const alertContext = alertCanvas.getContext('2d');
+  const alertTexture = new THREE.CanvasTexture(alertCanvas);
+  alertTexture.colorSpace = THREE.SRGBColorSpace;
+  const alertPanel = mesh(rig, new THREE.PlaneGeometry(.63, .108),
+    new THREE.MeshBasicMaterial({ map: alertTexture, fog: false, transparent: true, depthTest: false, depthWrite: false }),
+    0, 0, 0);
+  alertPanel.name = 'VR strike warning';
+  alertPanel.renderOrder = 3;
+  alertPanel.visible = false;
+  let alertKey = '';
+  const boardCanvas = Object.assign(document.createElement('canvas'), BOARD_SIZE);
   const boardContext = boardCanvas.getContext('2d');
   const boardTexture = new THREE.CanvasTexture(boardCanvas);
   boardTexture.colorSpace = THREE.SRGBColorSpace;
-  const board = mesh(rig, new THREE.PlaneGeometry(2.10, 1.46),
-    new THREE.MeshBasicMaterial({ map: boardTexture, fog: false, depthTest: false, depthWrite: false }), 0, 0, 0);
+  const board = mesh(rig, new THREE.PlaneGeometry(1.65, 1.43),
+    new THREE.MeshBasicMaterial({ map: boardTexture, fog: false, transparent: true, depthTest: false, depthWrite: false }), 0, 0, 0);
   board.name = 'Defense intermission board';
   board.renderOrder = 4;
   board.visible = false;
   const stageRaycaster = new THREE.Raycaster();
-  const boardCells = [
-    { x: 30, y: 113, w: 373, h: 107 }, { x: 417, y: 113, w: 373, h: 107 },
-    { x: 30, y: 235, w: 373, h: 107 }, { x: 417, y: 235, w: 373, h: 107 },
-    { x: 30, y: 387, w: 760, h: 126 },
-  ];
   let boardKey = '';
 
   const pointerLines = [];
@@ -378,6 +576,7 @@ export function createArena(canvas) {
     rig.position.addScaledVector(heading, ahead * distance).addScaledVector(right, lateral * distance);
     rig.position.x = THREE.MathUtils.clamp(rig.position.x, PLATFORM_LIMITS.left, PLATFORM_LIMITS.right);
     rig.position.z = THREE.MathUtils.clamp(rig.position.z, PLATFORM_LIMITS.front, PLATFORM_LIMITS.back);
+    rig.position.y = trailHeight(rig.position.z);
   }
 
   function showPPGun(input) {
@@ -404,52 +603,78 @@ export function createArena(canvas) {
     stageRaycaster.ray.copy(ray);
     const uv = stageRaycaster.intersectObject(board)[0]?.uv;
     if (!uv) return null;
-    const x = uv.x * 820;
-    const y = (1 - uv.y) * 570;
-    const index = boardCells.findIndex((cell) => x >= cell.x && x <= cell.x + cell.w &&
+    const x = uv.x * BOARD_SIZE.width;
+    const y = (1 - uv.y) * BOARD_SIZE.height;
+    const index = BOARD_CELLS.findIndex((cell) => x >= cell.x && x <= cell.x + cell.w &&
       y >= cell.y && y <= cell.y + cell.h);
     return index === DEFENSES.length ? 'next' : DEFENSES[index]?.id ?? null;
   }
 
-  function updateCommandBoard(state, viewerPose, ray) {
+  function updateCommandBoard(state, viewerPose, ray, deploymentNotice = '') {
     const visible = Boolean(viewerPose && state.phase === 'intermission');
     if (visible && board.visible && ray === undefined) return;
     if (visible && !board.visible) {
       viewerMatrix.fromArray(viewerPose.transform.matrix);
-      board.position.set(0, -0.21, -2.35).applyMatrix4(viewerMatrix);
+      board.position.set(0, -0.16, -2.02).applyMatrix4(viewerMatrix);
       board.quaternion.setFromRotationMatrix(viewerMatrix);
     }
     board.visible = visible;
     if (!visible) return;
     const selected = stageOption(ray);
-    const key = [state.wave, state.credits, ...Object.values(state.levels), selected].join('/');
+    const key = [state.wave, state.evacuation, state.credits, ...Object.values(state.levels), selected, deploymentNotice].join('/');
     if (key === boardKey) return;
     boardKey = key;
     const context = boardContext;
+    const { width, height } = BOARD_SIZE;
     context.fillStyle = '#0b1624';
-    context.fillRect(0, 0, 820, 570);
+    context.fillRect(0, 0, width, height);
     context.fillStyle = '#6ee7d2';
-    context.fillRect(0, 0, 820, 6);
-    context.font = 'bold 38px sans-serif';
-    context.fillText('部署防御装备', 30, 64);
-    context.font = '24px sans-serif';
-    context.fillText('补给 ' + state.credits + '    瞄准选项并扣扳机', 300, 63);
-    for (const [index, cell] of boardCells.entries()) {
+    context.fillRect(0, 0, width, 6);
+    context.font = 'bold 48px sans-serif';
+    context.fillText('转移 ' + state.evacuation + '%', 20, 64);
+    context.font = 'bold 42px sans-serif';
+    context.textAlign = 'right';
+    context.fillText('补给 ' + state.credits, width - 20, 64);
+    context.textAlign = 'left';
+    for (const [index, cell] of BOARD_CELLS.entries()) {
       const option = DEFENSES[index];
       const id = option?.id ?? 'next';
-      const level = option ? state.levels[id] : 0;
-      const cost = option ? defensePrice(option, level) : 0;
-      const available = !option || level < option.max && state.credits >= cost;
-      context.fillStyle = selected === id ? '#217175' : '#203044';
+      const card = option && defenseCard(state, option, true);
+      const left = cell.x + 16;
+      const right = cell.x + cell.w - 16;
+      context.fillStyle = selected === id ? '#235d66' : '#213447';
       context.fillRect(cell.x, cell.y, cell.w, cell.h);
-      context.fillStyle = available ? '#ecffe8' : '#a1afbd';
-      context.font = 'bold 28px sans-serif';
-      context.fillText(option?.label ?? '开始第 ' + (state.wave + 1) + ' 波', cell.x + 15, cell.y + 43);
-      context.font = '21px sans-serif';
-      const caption = option ? option.detail + ' · ' + (level >= option.max ? '已满' : cost + ' 补给')
-        : WAVES[state.wave]?.name;
-      context.fillText(caption, cell.x + 15, cell.y + 81, cell.w - 30);
+      context.fillStyle = '#f4ffef';
+      context.font = 'bold 42px sans-serif';
+      if (!card) {
+        context.fillText('开始第 ' + (state.wave + 1) + ' 波', left, cell.y + 58);
+        context.font = '34px sans-serif';
+        context.textAlign = 'right';
+        context.fillText(WAVES[state.wave]?.name, right, cell.y + 58);
+        context.textAlign = 'left';
+        continue;
+      }
+      context.fillText(option.label, left, cell.y + 46);
+      context.fillStyle = '#a7eee2';
+      context.font = '700 37px sans-serif';
+      context.textAlign = 'right';
+      context.fillText(card.count, right, cell.y + 46);
+      context.textAlign = 'left';
+      context.fillStyle = '#d9e8ea';
+      context.font = '34px sans-serif';
+      context.fillText(card.effect, left, cell.y + 87);
+      if (card.detail) context.fillText(card.detail, left, cell.y + 125);
+      context.font = '700 37px sans-serif';
+      context.fillStyle = '#f4ffef';
+      context.fillText(card.nextPrice, left, cell.y + 167);
+      context.fillStyle = '#ffd29e';
+      context.textAlign = 'right';
+      context.fillText(card.reason, right, cell.y + 167);
+      context.textAlign = 'left';
     }
+    context.fillStyle = '#a7eee2';
+    context.font = '600 34px sans-serif';
+    context.fillText(deploymentNotice || '瞄准选项，扣扳机', 20, 506);
     boardTexture.needsUpdate = true;
   }
 
@@ -462,14 +687,26 @@ export function createArena(canvas) {
         scene.add(line);
       }
       line.visible = true;
+      line.renderOrder = board.visible ? board.renderOrder + 1 : 0;
       line.position.copy(ray.origin);
       line.quaternion.setFromUnitVectors(forward, ray.direction);
     }
     for (let index = rays.length; index < pointerLines.length; index++) pointerLines[index].visible = false;
   }
 
+  function removeEffect(index) {
+    const [effect] = effects.splice(index, 1);
+    scene.remove(effect.object);
+    effect.object.material.dispose();
+  }
+
+  function clearEffects() {
+    for (let index = effects.length - 1; index >= 0; index--) removeEffect(index);
+  }
+
   function burst(position, color, count) {
-    for (let i = 0; i < count; i++) {
+    const available = Math.min(count, Math.max(0, 100 - effects.length));
+    for (let i = 0; i < available; i++) {
       const material = new THREE.MeshBasicMaterial({ color, transparent: true });
       const particle = mesh(scene, particleGeometry, material, position.x, position.y, position.z);
       const life = 0.29 + Math.random() * 0.4;
@@ -519,27 +756,38 @@ export function createArena(canvas) {
     }
   }
 
-  function breach(drone) {
-    burst(new THREE.Vector3(drone.x, drone.y, drone.z), AMBER, 18);
+  function breach(opponent) {
+    burst(new THREE.Vector3(opponent.x, opponent.y, opponent.z), AMBER, 18);
   }
 
   function effect(event) {
-    if (event.type === 'explosion') {
+    if (event.type === 'explosion' || event.type === 'strikeImpact') {
       const { x, y, z } = event.position;
+      const radius = event.radius ?? (event.kind === 'air' ? 2.0 : 1.55);
       burst(new THREE.Vector3(x, y, z), AMBER, 18);
       const shell = mesh(scene, explosionGeometry,
-        new THREE.MeshBasicMaterial({ color: 0xff8646, transparent: true, wireframe: true, depthWrite: false, fog: false }), x, y, z);
+        new THREE.MeshBasicMaterial({ color: 0xcb8a4c, transparent: true, opacity: .30, depthWrite: false, fog: true }), x, y, z);
       effects.push({ object: shell, life: 0.43, duration: 0.43,
-        animate: (progress) => shell.scale.setScalar(Math.max(0.15, progress * event.radius)) });
+        animate: (progress) => shell.scale.setScalar(Math.max(0.15, progress * radius)) });
     }
-    if (event.type !== 'turretShot' && event.type !== 'bombard') return;
-    const { drone } = event;
-    const destination = new THREE.Vector3(drone.x, drone.y, drone.z);
-    const origin = event.type === 'turretShot'
-      ? turrets[event.index].mount.position.clone()
-      : new THREE.Vector3(0, 1.6, -8.1);
-    const color = event.type === 'turretShot' ? CYAN : 0xd883ff;
-    if (event.type === 'turretShot') turrets[event.index].head.lookAt(origin.clone().multiplyScalar(2).sub(destination));
+    if (!['turretShot', 'allySupport', 'bombard'].includes(event.type)) return;
+    const { opponent, index } = event;
+    const target = new THREE.Vector3(opponent.x, opponent.y, opponent.z);
+    let origin;
+    let destination = target;
+    let color = 0xffcf80;
+    if (event.type === 'allySupport') {
+      const { person } = allies[index];
+      allies[index].pulse = .65;
+      origin = person.position.clone().add(new THREE.Vector3(0, 1.30, -.24));
+    } else if (event.type === 'turretShot') {
+      supportPosts[index].pulse = .36;
+      origin = supportPosts[index].origin.clone();
+    } else {
+      origin = target;
+      destination = new THREE.Vector3(0, trailHeight(-8.1) + .18, -8.1);
+      color = 0xc48159;
+    }
     const distance = origin.distanceTo(destination);
     const center = origin.clone().lerp(destination, 0.5);
     const beam = mesh(scene, beamGeometry, new THREE.MeshBasicMaterial({ color, transparent: true }), center.x, center.y, center.z);
@@ -549,28 +797,56 @@ export function createArena(canvas) {
     if (event.destroyed) burst(destination, color, 8);
   }
 
-  function update(state, dt, time, aimedDrone, immersive, hint, ppGunView) {
+  function update(state, dt, time, aimedOpponent, xrView) {
     const active = new Set();
-    for (const drone of state.enemies) {
-      active.add(drone.id);
-      let object = dronemeshes.get(drone.id);
-      if (!object) {
-        object = buildDrone(drone.kind);
-        dronemeshes.set(drone.id, object);
-        scene.add(object);
+    for (const opponent of state.enemies) {
+      active.add(opponent.id);
+      let person = opponentMeshes.get(opponent.id);
+      if (!person) {
+        person = spareOpponents.get(opponent.kind)?.pop() ?? buildPerson(opponent.kind);
+        opponentMeshes.set(opponent.id, person);
+        scene.add(person);
       }
-      const outline = object.children.at(-1);
-      outline.scale.setScalar(aimedDrone === drone ? 1.18 : 1);
-      object.position.set(drone.x, drone.y, drone.z);
-      object.rotation.z = Math.sin(drone.age * 2.2 + drone.wobble) * 0.18;
+      person.scale.setScalar(opponent.height / 1.76);
+      person.position.set(opponent.x, trailHeight(opponent.z), opponent.z);
+      person.rotation.y = Math.atan2(opponent.x, -13);
+      const stride = opponent.moving ? (opponent === aimedOpponent ? .32 : .49) : 0;
+      walkPerson(person, opponent.age * opponent.speed * 2, stride);
     }
-    for (const [id, object] of dronemeshes) {
+    for (const [id, person] of opponentMeshes) {
       if (active.has(id)) continue;
-      scene.remove(object);
-      dronemeshes.delete(id);
+      scene.remove(person);
+      opponentMeshes.delete(id);
+      const kind = person.userData.kind;
+      if (!spareOpponents.has(kind)) spareOpponents.set(kind, []);
+      const spare = spareOpponents.get(kind);
+      if (spare.length < 4) spare.push(person);
     }
-    for (const [index, turret] of turrets.entries()) turret.mount.visible = index < state.levels.turret;
-    for (const [index, bunker] of bunkers.entries()) bunker.visible = index < state.levels.bunker;
+    const formation = state.regroup * state.regroup * (3 - 2 * state.regroup);
+    for (const [index, member] of SQUAD.entries()) {
+      const ally = allies[index];
+      const { person } = ally;
+      ally.pulse = state.phase === 'ready' || (state.phase === 'wave' && !state.allies[index].supports)
+        ? 0 : Math.max(0, ally.pulse - dt);
+      person.userData.cue.visible = ally.pulse > 0;
+      const meetX = THREE.MathUtils.clamp(rig.position.x, -5.4, 5.4) + (index - 1.5) * .78;
+      const meetZ = Math.max(3.75, rig.position.z - 3.8) + .26 + (index % 2) * .16;
+      const x = THREE.MathUtils.lerp(member.x, meetX, formation);
+      const z = THREE.MathUtils.lerp(member.z, meetZ, formation);
+      person.position.set(x, trailHeight(z), z);
+      const badgeSize = THREE.MathUtils.lerp(.77, .60, formation);
+      const badge = person.userData.badge;
+      badge.scale.set(badgeSize, badgeSize * .28125, 1);
+      badge.position.y = THREE.MathUtils.lerp(1.94, 1.89, formation);
+      person.rotation.y = formation > 0 ? Math.atan2(x - rig.position.x, z - rig.position.z) : member.x * .061;
+      walkPerson(person, time * 8, state.phase === 'regroup' ? .38 : 0);
+    }
+    for (const [index, post] of supportPosts.entries()) {
+      post.mount.visible = index < state.levels.turret;
+      post.pulse = post.mount.visible ? Math.max(0, post.pulse - dt) : 0;
+      post.signal.visible = post.pulse > 0;
+    }
+    for (const [index, wall] of stonewalls.entries()) wall.visible = index < state.levels.bunker;
     const activeGrenades = new Set();
     for (const projectile of state.projectiles) {
       activeGrenades.add(projectile.id);
@@ -592,9 +868,7 @@ export function createArena(canvas) {
       const effect = effects[i];
       effect.life -= dt;
       if (effect.life <= 0) {
-        scene.remove(effect.object);
-        effect.object.material.dispose();
-        effects.splice(i, 1);
+        removeEffect(i);
         continue;
       }
       if (effect.velocity) {
@@ -606,29 +880,38 @@ export function createArena(canvas) {
       effect.animate?.(progress);
       effect.object.material.opacity = effect.animate ? Math.min(1, 2 * (1 - progress)) : 1 - progress;
     }
-    core.crystal.rotation.y = time * 0.72;
-    core.crystal.position.y = 1.66 + Math.sin(time * 2.4) * 0.12;
-    core.cage.rotation.y = -time * 0.19;
-    core.material.color.set(state.shield > 30 ? CYAN : AMBER);
-    panel.visible = immersive;
-    if (panel.visible) {
-      if (ppGunView) {
-        viewerMatrix.fromArray(ppGunView.pose.transform.matrix);
-        panel.position.set(0, 0.27, -1.35).applyMatrix4(viewerMatrix);
-        panel.quaternion.setFromRotationMatrix(viewerMatrix);
-        panel.scale.setScalar(0.21);
-      } else {
-        panel.position.set(0, 3.11, -9.65);
-        panel.quaternion.identity();
-        panel.scale.setScalar(1);
+    updateStrikeVisuals(strikeVisuals, state);
+    const warning = xrView && !xrView.prompt ? strikeWarning(state) : '';
+    alertPanel.visible = Boolean(warning);
+    if (alertPanel.visible) {
+      viewerMatrix.fromArray(xrView.pose.transform.matrix);
+      alertPanel.position.set(0, .51, -1.35).applyMatrix4(viewerMatrix);
+      alertPanel.quaternion.setFromRotationMatrix(viewerMatrix);
+      if (alertKey !== warning) {
+        alertContext.fillStyle = '#2c2018';
+        alertContext.fillRect(0, 0, ALERT_SIZE.width, ALERT_SIZE.height);
+        alertContext.fillStyle = warning === '炮击预警' ? '#ffb37d' : '#ffe090';
+        alertContext.fillRect(0, 0, ALERT_SIZE.width, 5);
+        alertContext.font = '800 56px sans-serif';
+        alertContext.textAlign = 'center';
+        alertContext.fillText(warning, ALERT_SIZE.width / 2, 68);
+        alertTexture.needsUpdate = true;
+        alertKey = warning;
       }
-      panel.material.depthTest = !ppGunView;
-      panel.material.depthWrite = !ppGunView;
-      panel.renderOrder = ppGunView ? 2 : 0;
-      const nextKey = [state.phase, state.shield, state.wave, state.ammo, state.grenadeAmmo, state.weaponMode,
-        state.credits, state.shots, hint, ppGunView?.status].join('/');
+    }
+    if (state.phase === 'regroup' || state.phase === 'won') ppGunModel.visible = false;
+    panel.visible = Boolean(xrView);
+    if (xrView) {
+      // Leave the center clear for enemies and calibration targets.
+      viewerMatrix.fromArray(xrView.pose.transform.matrix);
+      panel.position.set(0, board.visible ? 0.52 : 0.30, -1.35).applyMatrix4(viewerMatrix);
+      panel.quaternion.setFromRotationMatrix(viewerMatrix);
+      const weapon = weaponStatus(state);
+      const remaining = remainingEnemies(state);
+      const nextKey = [state.phase, state.shield, state.wave, weapon.name, weapon.ammo, weapon.status,
+        remaining, xrView.prompt?.[0], xrView.prompt?.[1]].join('/');
       if (nextKey !== panelKey) {
-        drawXRPanel(context, state, hint, ppGunView?.status);
+        drawXRPanel(context, state, weapon, remaining, xrView.prompt);
         texture.needsUpdate = true;
         panelKey = nextKey;
       }
@@ -638,7 +921,7 @@ export function createArena(canvas) {
   return {
     renderer, resize, aim, controllerAim, updatePointers, shot, breach, update,
     showPPGun,
-    grenadeRay, effect, stageOption, updateCommandBoard,
+    grenadeRay, effect, clearEffects, stageOption, updateCommandBoard,
     placeCalibrationTargets,
     movePlayer,
     resetPlayer: () => rig.position.copy(PLAYER_START),

@@ -4,16 +4,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#131c20">
-  <title>余烬要塞 | VR 防守原型</title>
+  <title>狼牙山防守 | VR 历史启发演练</title>
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <main class="game" id="game">
-    <canvas id="arena" aria-label="余烬要塞三维战场"></canvas>
+    <canvas id="arena" aria-label="棋盘陀山道防守场景"></canvas>
     <div class="shade" aria-hidden="true"></div>
     <div class="damage" id="damage" aria-hidden="true"></div>
     <header class="header">
-      <div class="brand"><span class="emblem" aria-hidden="true"></span><span>余烬要塞</span></div>
+      <div class="brand"><span class="emblem" aria-hidden="true"></span><span>狼牙山防守</span></div>
       <div class="actions">
         <a class="quiet" href="./xr-check.html">输入测试</a>
         <button class="quiet" id="sound" type="button" aria-pressed="true">声音开启</button>
@@ -39,14 +39,15 @@
 
     <div class="hud" id="hud" hidden>
       <div class="shield meter">
-        <span class="label">核心护盾</span>
+        <span class="label">山道防线</span>
         <strong id="shieldValue">100%</strong>
-        <progress id="shieldBar" value="100" max="100" aria-label="核心护盾"></progress>
+        <progress id="shieldBar" value="100" max="100" aria-label="山道防线"></progress>
       </div>
       <div class="wave meter">
         <span class="label">防守波次</span>
         <strong><span id="waveValue">01</span><small> / 10</small></strong>
-        <span class="sub" id="remaining">侦察纵队</span>
+        <span class="sub" id="remaining">山道初探</span>
+        <span class="sub">转移 <strong class="evacuation-value" id="evacuationValue">0%</strong></span>
       </div>
       <div class="ammo meter">
         <span class="label" id="ammoLabel">主武器</span>
@@ -55,21 +56,25 @@
       </div>
     </div>
 
+    <div class="strike-alert" id="strike-alert" role="status" hidden></div>
+
     <section class="briefing" id="briefing" aria-labelledby="title">
-      <p class="eyebrow" id="briefingStatus">防线待命</p>
-      <h1 id="title">守住最后的核心</h1>
-      <p class="description" id="description">拦截无人机，赚取补给并升级武器。在十波攻势中守住核心。</p>
+      <p class="eyebrow" id="briefingStatus">1941.09.25 · 河北易县 · 棋盘陀</p>
+      <h1 id="title">狼牙山防守</h1>
+      <p class="description" id="description">你是小队队长。与四位队友守住棋盘陀峰顶，掩护群众和部队转移。</p>
+      <p class="history-note">历史启发 · 玩法及结局为虚构 · 空袭与炮击为游戏演绎</p>
       <div class="results" id="results" hidden>
         <div><span>得分</span><strong id="finalScore">0</strong></div>
-        <div><span>摧毁</span><strong id="finalKills">0</strong></div>
+        <div><span>击退</span><strong id="finalKills">0</strong></div>
         <div><span>命中率</span><strong id="finalAccuracy">0%</strong></div>
       </div>
       <button class="primary" id="start" type="button">开始防守</button>
     </section>
 
     <section class="intermission" id="intermission" aria-live="polite" hidden>
-      <div class="supply-heading"><h2>部署防御装备</h2><span>补给 <strong id="credits">0</strong></span></div>
+      <div class="supply-heading"><h2>波间补给</h2><span>补给 <strong id="credits">0</strong></span></div>
       <div class="supply-options" id="supply-options"></div>
+      <p class="deployment-notice" id="deployment-notice" hidden></p>
       <button class="primary" type="button" id="next-wave">开始下一波</button>
     </section>
     <div class="reticle" id="reticle" aria-hidden="true" hidden><i></i></div>
@@ -82,6 +87,7 @@
         <span><kbd>G</kbd> 切换榴弹</span>
       </div>
       <div class="scorebar" id="scorebar" hidden><span>得分</span> <strong id="score">0</strong></div>
+      <span class="team-assist" id="team-assist" role="status"></span>
       <span class="connection" id="connection" role="status">正在检测 VR</span>
     </footer>
     <p class="ppgun-status" id="ppgun-status" role="status" hidden></p>

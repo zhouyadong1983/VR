@@ -9,11 +9,11 @@ const BODY_SCALE = 0.70 / (STOCK_PAD_Z + STOCK_PAD_DEPTH / 2);
 export const PPGUN_TRACKER_FROM_MUZZLE = Object.freeze({ above: 0.042 * BODY_SCALE, behind: 0.125 });
 export const GRENADE_MUZZLE = Object.freeze({ x: 0, y: -0.071, z: 0.032 });
 
-const graphite = new THREE.MeshStandardMaterial({ color: 0x363e48, emissive: 0x252e38, emissiveIntensity: 0.35, metalness: 0.28, roughness: 0.55 });
-const panels = new THREE.MeshStandardMaterial({ color: 0x4c5865, emissive: 0x3b4a59, emissiveIntensity: 0.32, metalness: 0.32, roughness: 0.53 });
+const graphite = new THREE.MeshStandardMaterial({ color: 0x5a4535, emissive: 0x231912, emissiveIntensity: 0.35, metalness: 0.28, roughness: 0.55 });
+const panels = new THREE.MeshStandardMaterial({ color: 0x686463, emissive: 0x36322c, emissiveIntensity: 0.32, metalness: 0.32, roughness: 0.53 });
 const rubber = new THREE.MeshStandardMaterial({ color: 0x14191f, emissive: 0x151b23, emissiveIntensity: 0.38, roughness: 0.84 });
-const teal = new THREE.MeshBasicMaterial({ color: 0x69e9ff });
-const readyBlue = new THREE.MeshBasicMaterial({ color: 0x2659fe });
+const teal = new THREE.MeshBasicMaterial({ color: 0x8d806b });
+const readyBlue = new THREE.MeshBasicMaterial({ color: 0xbc9e64 });
 
 function path(points, shape) {
   shape.moveTo(...points[0]);
