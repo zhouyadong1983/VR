@@ -1,5 +1,5 @@
 import { createArena } from './arena.mjs';
-import { createGame, MAGAZINE_SIZE, WAVE_COUNT, WAVES, DEFENSES, defensePrice } from './game.mjs';
+import { createGame, WAVE_COUNT, WAVES, DEFENSES, defenseCard, remainingEnemies, weaponStatus } from './game.mjs';
 import { createPPGunInput } from './ppgun-input.mjs';
 import { createPPGunMovement } from './ppgun-movement.mjs';
 import { prepareBaseLayer, runBaseLayerFrames } from './xr-probe.mjs';
@@ -21,6 +21,7 @@ let controllerHeld = null;
 let lastTime = 0;
 let lastPhase;
 let hudSignature;
+let deploymentNotice = '';
 let feedbackTime = 0;
 let muted = false;
 let audio;
@@ -149,9 +150,10 @@ function updateHud() {
     lastPhase = state.phase;
   }
 
-  const remaining = state.leftToSpawn + state.enemies.length;
-  const key = [state.phase, state.shield, state.wave, state.ammo, state.reloadTime > 0, state.score, remaining,
-    state.weaponMode, state.grenadeAmmo, state.credits, ...Object.values(state.levels)].join('/');
+  const remaining = remainingEnemies(state);
+  const weapon = weaponStatus(state);
+  const key = [state.phase, state.shield, state.wave, weapon.name, weapon.ammo, weapon.status,
+    state.score, remaining, state.credits, ...Object.values(state.levels), deploymentNotice].join('/');
   if (key === hudSignature) return;
   hudSignature = key;
   $('shieldValue').textContent = state.shield + '%';
@@ -159,24 +161,26 @@ function updateHud() {
   $('shieldBar').parentElement.classList.toggle('low', state.shield <= 30);
   $('waveValue').textContent = String(state.wave).padStart(2, '0');
   $('remaining').textContent = state.phase === 'wave' ? WAVES[state.wave - 1].name + ' · ' + remaining + ' 架' : '准备部署';
-  const grenade = state.weaponMode === 'grenade';
-  const ammo = grenade ? state.grenadeAmmo : state.ammo;
-  const capacity = grenade ? 1 : MAGAZINE_SIZE;
-  $('ammoValue').textContent = String(ammo).padStart(grenade ? 1 : 2, '0');
-  $('ammoCapacity').textContent = ' / ' + capacity;
-  $('ammoBar').max = capacity;
-  $('ammoBar').value = ammo;
-  $('ammoLabel').textContent = (grenade ? '榴弹' : '主武器') + (ammo === 0 || (!grenade && state.reloadTime > 0) ? ' · 装填中' : '');
+  $('ammoValue').textContent = String(weapon.ammo).padStart(weapon.capacity > 1 ? 2 : 1, '0');
+  $('ammoCapacity').textContent = ' / ' + weapon.capacity;
+  $('ammoBar').max = weapon.capacity;
+  $('ammoBar').value = weapon.ammo;
+  $('ammoLabel').textContent = weapon.name + ' · ' + weapon.status;
   $('score').textContent = state.score;
   $('credits').textContent = state.credits;
   $('next-wave').textContent = '开始第 ' + (state.wave + 1) + ' 波';
+  const notice = $('deployment-notice');
+  notice.hidden = !deploymentNotice;
+  notice.textContent = deploymentNotice;
   for (const option of DEFENSES) {
-    const button = supplyButtons.get(option.id);
-    if (!button) continue;
-    const level = state.levels[option.id];
-    const price = defensePrice(option, level);
-    button.disabled = level >= option.max || state.credits < price;
-    button.lastElementChild.textContent = level >= option.max ? '已满' : option.detail + ' · ' + price + ' 补给';
+    const { button, count, effect, detail, price, reason } = supplyButtons.get(option.id);
+    const card = defenseCard(state, option);
+    button.disabled = Boolean(card.reason);
+    count.textContent = card.count;
+    effect.textContent = card.effect;
+    detail.textContent = card.detail;
+    price.textContent = card.nextPrice;
+    reason.textContent = card.reason;
   }
 }
 
@@ -186,6 +190,7 @@ function startGame() {
   keyboardHeld = false;
   $('feedback').textContent = '';
   startButton.blur();
+  deploymentNotice = '';
   game.start();
   updateHud();
 }
@@ -218,9 +223,17 @@ function changeWeapon() {
 }
 
 function stageAction(id) {
+  const previousShield = game.state.shield;
   if (id === 'next') {
-    if (game.nextWave()) playSound('intermission');
+    if (game.nextWave()) {
+      deploymentNotice = '';
+      playSound('intermission');
+    }
   } else if (id && game.buy(id)) {
+    const shield = game.state.shield;
+    deploymentNotice = id === 'bunker'
+      ? '碉堡已部署 · 护盾 +' + (shield - previousShield) + '（' + previousShield + '% → ' + shield + '%）'
+      : '';
     playSound('loaded');
   }
   updateHud();
@@ -292,10 +305,22 @@ function connectDesktop() {
     button.className = 'supply-option';
     const label = document.createElement('strong');
     label.textContent = option.label;
-    button.append(label, document.createElement('span'));
+    const heading = document.createElement('span');
+    heading.className = 'supply-card-row';
+    const count = document.createElement('span');
+    heading.append(label, count);
+    const effect = document.createElement('span');
+    const detail = document.createElement('span');
+    const cost = document.createElement('span');
+    cost.className = 'supply-card-row supply-card-cost';
+    const price = document.createElement('span');
+    const reason = document.createElement('span');
+    reason.className = 'supply-card-reason';
+    cost.append(price, reason);
+    button.append(heading, effect, detail, cost);
     button.addEventListener('click', () => stageAction(option.id));
     $('supply-options').append(button);
-    supplyButtons.set(option.id, button);
+    supplyButtons.set(option.id, { button, count, effect, detail, price, reason });
   }
 
   $('sound').addEventListener('click', (event) => {
@@ -555,7 +580,7 @@ async function startImmersiveGame(session) {
           if (source === controllerHeld) heldAim = ray;
         }
       }
-      arena.updateCommandBoard(game.state, paused ? null : viewerPose, rays[0] ?? null);
+      arena.updateCommandBoard(game.state, paused ? null : viewerPose, rays[0] ?? null, deploymentNotice);
       arena.updatePointers(rays);
       updateFrame(time, { paused, heldAim, hint, ppGunView });
       drawStereo(viewerPose.views);

@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createStereoDraw } from './xr-stereo.mjs';
 import { createPPGunModel, GRENADE_MUZZLE } from './ppgun-model.mjs';
-import { MAGAZINE_SIZE, WAVE_COUNT, WAVES, DEFENSES, TURRET_SITES, BUNKER_SITES, defensePrice } from './game.mjs';
+import { WAVE_COUNT, WAVES, DEFENSES, TURRET_SITES, BUNKER_SITES, defenseCard, remainingEnemies, weaponStatus } from './game.mjs';
 
 const CYAN = 0x63fae6;
 const AMBER = 0xff8452;
@@ -190,7 +190,7 @@ function buildDrone(kind) {
   return object;
 }
 
-function drawXRPanel(context, state, hint, status) {
+function drawXRPanel(context, state, weapon, remaining, hint, status) {
   const prompts = {
     ready: ['余烬要塞', '扣动扳机开始防守'],
     wave: [WAVES[state.wave - 1]?.name ?? '', state.weaponMode === 'grenade'
@@ -205,16 +205,25 @@ function drawXRPanel(context, state, hint, status) {
   context.fillRect(0, 0, 768, 218);
   context.fillStyle = '#68efdb';
   context.fillRect(0, 0, 768, 5);
-  context.font = '600 24px sans-serif';
-  const ammo = state.weaponMode === 'grenade' ? '榴弹 ' + state.grenadeAmmo + '/1' : '弹药 ' + state.ammo + '/' + MAGAZINE_SIZE;
-  const stats = '护盾 ' + state.shield + '%     波次 ' + state.wave + '/' + WAVE_COUNT + '     ' + ammo + '     补给 ' + state.credits;
-  context.fillText(stats, 30, status ? 40 : 50);
+  context.font = '600 27px sans-serif';
+  const statsY = status ? 40 : 52;
+  context.fillText('护盾 ' + state.shield + '%', 30, statsY);
+  context.fillText('波次 ' + state.wave + '/' + WAVE_COUNT, 212, statsY);
+  context.fillText('剩余敌机 ' + remaining, 390, statsY);
+  context.fillText('补给 ' + state.credits, 595, statsY);
+  const weaponY = status ? 99 : 117;
   context.fillStyle = '#f7f1dc';
-  context.font = status ? '800 42px sans-serif' : '800 52px sans-serif';
-  context.fillText(prompts[state.phase][0], 30, status ? 96 : 121);
+  context.font = '800 47px sans-serif';
+  context.fillText(weapon.name + ' ' + weapon.ammo + '/' + weapon.capacity, 30, weaponY);
+  context.fillStyle = weapon.reloading ? '#ffcb8a' : '#a7eee2';
+  context.font = '700 34px sans-serif';
+  context.textAlign = 'right';
+  context.fillText(weapon.status, 738, weaponY);
+  context.textAlign = 'left';
   context.fillStyle = '#c5d2d3';
   context.font = '28px sans-serif';
-  context.fillText(hint || prompts[state.phase][1], 30, status ? 146 : 180, 708);
+  const [title, instruction] = prompts[state.phase];
+  context.fillText([title, hint || instruction].filter(Boolean).join(' · '), 30, status ? 146 : 176, 708);
   if (status) {
     context.fillStyle = '#8fe5d9';
     context.font = '600 24px sans-serif';
@@ -411,7 +420,7 @@ export function createArena(canvas) {
     return index === DEFENSES.length ? 'next' : DEFENSES[index]?.id ?? null;
   }
 
-  function updateCommandBoard(state, viewerPose, ray) {
+  function updateCommandBoard(state, viewerPose, ray, deploymentNotice = '') {
     const visible = Boolean(viewerPose && state.phase === 'intermission');
     if (visible && board.visible && ray === undefined) return;
     if (visible && !board.visible) {
@@ -422,7 +431,7 @@ export function createArena(canvas) {
     board.visible = visible;
     if (!visible) return;
     const selected = stageOption(ray);
-    const key = [state.wave, state.credits, ...Object.values(state.levels), selected].join('/');
+    const key = [state.wave, state.credits, ...Object.values(state.levels), selected, deploymentNotice].join('/');
     if (key === boardKey) return;
     boardKey = key;
     const context = boardContext;
@@ -437,18 +446,41 @@ export function createArena(canvas) {
     for (const [index, cell] of boardCells.entries()) {
       const option = DEFENSES[index];
       const id = option?.id ?? 'next';
-      const level = option ? state.levels[id] : 0;
-      const cost = option ? defensePrice(option, level) : 0;
-      const available = !option || level < option.max && state.credits >= cost;
-      context.fillStyle = selected === id ? '#217175' : '#203044';
+      const card = option && defenseCard(state, option);
+      const left = cell.x + 15;
+      const right = cell.x + cell.w - 15;
+      context.fillStyle = selected === id ? '#225c63' : '#203044';
       context.fillRect(cell.x, cell.y, cell.w, cell.h);
-      context.fillStyle = available ? '#ecffe8' : '#a1afbd';
+      context.fillStyle = '#ecffe8';
       context.font = 'bold 28px sans-serif';
-      context.fillText(option?.label ?? '开始第 ' + (state.wave + 1) + ' 波', cell.x + 15, cell.y + 43);
-      context.font = '21px sans-serif';
-      const caption = option ? option.detail + ' · ' + (level >= option.max ? '已满' : cost + ' 补给')
-        : WAVES[state.wave]?.name;
-      context.fillText(caption, cell.x + 15, cell.y + 81, cell.w - 30);
+      if (!card) {
+        context.fillText('开始第 ' + (state.wave + 1) + ' 波', left, cell.y + 52);
+        context.font = '23px sans-serif';
+        context.fillText(WAVES[state.wave]?.name, left, cell.y + 87);
+        continue;
+      }
+      context.fillText(option.label, left, cell.y + 28);
+      context.fillStyle = '#a7eee2';
+      context.font = '600 22px sans-serif';
+      context.textAlign = 'right';
+      context.fillText(card.count, right, cell.y + 28);
+      context.textAlign = 'left';
+      context.fillStyle = '#d2e1e4';
+      context.font = '22px sans-serif';
+      context.fillText(card.effect, left, cell.y + 53, right - left);
+      if (card.detail) context.fillText(card.detail, left, cell.y + 76, right - left);
+      context.font = '600 22px sans-serif';
+      context.fillStyle = '#ecffe8';
+      context.fillText(card.nextPrice, left, cell.y + 99);
+      context.fillStyle = '#ffd2a0';
+      context.textAlign = 'right';
+      context.fillText(card.reason, right, cell.y + 99);
+      context.textAlign = 'left';
+    }
+    if (deploymentNotice) {
+      context.fillStyle = '#a7eee2';
+      context.font = '600 24px sans-serif';
+      context.fillText(deploymentNotice, 30, 372);
     }
     boardTexture.needsUpdate = true;
   }
@@ -614,21 +646,23 @@ export function createArena(canvas) {
     if (panel.visible) {
       if (ppGunView) {
         viewerMatrix.fromArray(ppGunView.pose.transform.matrix);
-        panel.position.set(0, 0.27, -1.35).applyMatrix4(viewerMatrix);
+        panel.position.set(0, board.visible ? 0.44 : 0.27, -1.35).applyMatrix4(viewerMatrix);
         panel.quaternion.setFromRotationMatrix(viewerMatrix);
         panel.scale.setScalar(0.21);
       } else {
-        panel.position.set(0, 3.11, -9.65);
+        panel.position.set(0, board.visible ? 4.45 : 3.11, -9.65);
         panel.quaternion.identity();
         panel.scale.setScalar(1);
       }
       panel.material.depthTest = !ppGunView;
       panel.material.depthWrite = !ppGunView;
       panel.renderOrder = ppGunView ? 2 : 0;
-      const nextKey = [state.phase, state.shield, state.wave, state.ammo, state.grenadeAmmo, state.weaponMode,
-        state.credits, state.shots, hint, ppGunView?.status].join('/');
+      const weapon = weaponStatus(state);
+      const remaining = remainingEnemies(state);
+      const nextKey = [state.phase, state.shield, state.wave, weapon.name, weapon.ammo, weapon.status,
+        remaining, state.credits, state.shots, hint, ppGunView?.status].join('/');
       if (nextKey !== panelKey) {
-        drawXRPanel(context, state, hint, ppGunView?.status);
+        drawXRPanel(context, state, weapon, remaining, hint, ppGunView?.status);
         texture.needsUpdate = true;
         panelKey = nextKey;
       }
