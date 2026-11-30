@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createStereoDraw } from './xr-stereo.mjs';
 import { createPPGunModel, GRENADE_MUZZLE } from './ppgun-model.mjs';
-import { MAGAZINE_SIZE, WAVE_COUNT, WAVES, DEFENSES, TURRET_SITES, BUNKER_SITES, defensePrice } from './game.mjs';
+import { WAVES, DEFENSES, TURRET_SITES, BUNKER_SITES, defenseCard, remainingEnemies, weaponStatus } from './game.mjs';
 
 const CYAN = 0x63fae6;
 const AMBER = 0xff8452;
@@ -11,6 +11,18 @@ const UP = new THREE.Vector3(0, 1, 0);
 const PLAYER_START = new THREE.Vector3(0, 1.04, 8.65);
 const PLATFORM_LIMITS = { left: -8.25, right: 8.25, front: 2.4, back: 15.5 };
 const WALK_SPEED = 1.65;
+const HUD_SIZE = { width: 768, height: 168 };
+const BOARD_SIZE = { width: 780, height: 640 };
+const BOARD_CELLS = [
+  { x: 18, y: 90, w: 366, h: 181 }, { x: 396, y: 90, w: 366, h: 181 },
+  { x: 18, y: 282, w: 366, h: 181 }, { x: 396, y: 282, w: 366, h: 181 },
+  { x: 18, y: 532, w: 744, h: 90 },
+];
+const PHASE_PROMPTS = {
+  ready: ['扣扳机开战', 'Grip 切换武器'],
+  won: ['扣扳机重开', '防守成功'],
+  lost: ['扣扳机重开', '核心失守'],
+};
 
 const blueMetal = new THREE.MeshLambertMaterial({ color: 0x31424a, flatShading: true });
 const darkMetal = new THREE.MeshLambertMaterial({ color: 0x262b30, flatShading: true });
@@ -190,36 +202,38 @@ function buildDrone(kind) {
   return object;
 }
 
-function drawXRPanel(context, state, hint, status) {
-  const prompts = {
-    ready: ['余烬要塞', '扣动扳机开始防守'],
-    wave: [WAVES[state.wave - 1]?.name ?? '', state.weaponMode === 'grenade'
-      ? '榴弹单发 · 每发自动装填 · Grip 或 G 切换'
-      : '主武器长按连发 · Grip 或 G 切换榴弹'],
-    intermission: ['波次间部署', '瞄准部署面板，扣扳机选择'],
-    won: ['要塞守住了', '扣动扳机重新部署'],
-    lost: ['核心已失守', '扣动扳机重新部署'],
-  };
-  context.clearRect(0, 0, 768, 218);
-  context.fillStyle = '#111b22';
-  context.fillRect(0, 0, 768, 218);
-  context.fillStyle = '#68efdb';
-  context.fillRect(0, 0, 768, 5);
-  context.font = '600 24px sans-serif';
-  const ammo = state.weaponMode === 'grenade' ? '榴弹 ' + state.grenadeAmmo + '/1' : '弹药 ' + state.ammo + '/' + MAGAZINE_SIZE;
-  const stats = '护盾 ' + state.shield + '%     波次 ' + state.wave + '/' + WAVE_COUNT + '     ' + ammo + '     补给 ' + state.credits;
-  context.fillText(stats, 30, status ? 40 : 50);
-  context.fillStyle = '#f7f1dc';
-  context.font = status ? '800 42px sans-serif' : '800 52px sans-serif';
-  context.fillText(prompts[state.phase][0], 30, status ? 96 : 121);
-  context.fillStyle = '#c5d2d3';
-  context.font = '28px sans-serif';
-  context.fillText(hint || prompts[state.phase][1], 30, status ? 146 : 180, 708);
-  if (status) {
-    context.fillStyle = '#8fe5d9';
-    context.font = '600 24px sans-serif';
-    context.fillText(status + ' · 发射 ' + state.shots, 30, 190, 708);
+function drawXRPanel(context, state, weapon, remaining, prompt) {
+  const { width, height } = HUD_SIZE;
+  context.fillStyle = '#0d1720';
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = '#6ee7d2';
+  context.fillRect(0, 0, width, 5);
+  context.fillStyle = '#fff6df';
+  context.font = '800 66px sans-serif';
+  const message = prompt ?? PHASE_PROMPTS[state.phase];
+  if (message) {
+    context.fillText(message[0], 26, 73);
+    context.fillStyle = '#a7eee2';
+    context.font = '600 44px sans-serif';
+    context.fillText(message[1], 26, 143);
+    return;
   }
+
+  context.fillText(weapon.name + ' ' + weapon.ammo + '/' + weapon.capacity, 26, 73);
+  context.fillStyle = weapon.reloading ? '#ffd29e' : '#a7eee2';
+  context.font = '750 48px sans-serif';
+  context.textAlign = 'right';
+  context.fillText(weapon.status, width - 26, 73);
+  context.textAlign = 'left';
+
+  context.fillStyle = state.shield <= 30 ? '#ffd29e' : '#e2efee';
+  context.font = '700 43px sans-serif';
+  context.fillText('护盾 ' + state.shield + '%', 26, 143);
+  context.fillStyle = '#e2efee';
+  context.fillText('余敌 ' + remaining, 310, 143);
+  context.textAlign = 'right';
+  context.fillText('第 ' + state.wave + ' 波', width - 26, 143);
+  context.textAlign = 'left';
 }
 
 export function createArena(canvas) {
@@ -296,30 +310,27 @@ export function createArena(canvas) {
   const tracerGeometry = new THREE.CylinderGeometry(0.039, 0.025, 1, 8);
   const flashGeometry = new THREE.IcosahedronGeometry(0.046, 0);
   const particleGeometry = new THREE.OctahedronGeometry(0.075);
-  const panelCanvas = Object.assign(document.createElement('canvas'), { width: 768, height: 218 });
+  const panelCanvas = Object.assign(document.createElement('canvas'), HUD_SIZE);
   const context = panelCanvas.getContext('2d');
   const texture = new THREE.CanvasTexture(panelCanvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const panel = mesh(rig, new THREE.PlaneGeometry(3.85, 1.09),
-    new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide, fog: false }), 0, 3.11, -9.65);
+  const panel = mesh(rig, new THREE.PlaneGeometry(1.05, 0.235),
+    new THREE.MeshBasicMaterial({ map: texture, fog: false, transparent: true, depthTest: false, depthWrite: false }), 0, 0, 0);
   panel.name = 'VR status panel';
+  // Draw the panels after translucent scenery, including the core shield.
+  panel.renderOrder = 2;
   panel.visible = false;
   let panelKey = '';
-  const boardCanvas = Object.assign(document.createElement('canvas'), { width: 820, height: 570 });
+  const boardCanvas = Object.assign(document.createElement('canvas'), BOARD_SIZE);
   const boardContext = boardCanvas.getContext('2d');
   const boardTexture = new THREE.CanvasTexture(boardCanvas);
   boardTexture.colorSpace = THREE.SRGBColorSpace;
-  const board = mesh(rig, new THREE.PlaneGeometry(2.10, 1.46),
-    new THREE.MeshBasicMaterial({ map: boardTexture, fog: false, depthTest: false, depthWrite: false }), 0, 0, 0);
+  const board = mesh(rig, new THREE.PlaneGeometry(1.65, 1.43),
+    new THREE.MeshBasicMaterial({ map: boardTexture, fog: false, transparent: true, depthTest: false, depthWrite: false }), 0, 0, 0);
   board.name = 'Defense intermission board';
   board.renderOrder = 4;
   board.visible = false;
   const stageRaycaster = new THREE.Raycaster();
-  const boardCells = [
-    { x: 30, y: 113, w: 373, h: 107 }, { x: 417, y: 113, w: 373, h: 107 },
-    { x: 30, y: 235, w: 373, h: 107 }, { x: 417, y: 235, w: 373, h: 107 },
-    { x: 30, y: 387, w: 760, h: 126 },
-  ];
   let boardKey = '';
 
   const pointerLines = [];
@@ -404,52 +415,78 @@ export function createArena(canvas) {
     stageRaycaster.ray.copy(ray);
     const uv = stageRaycaster.intersectObject(board)[0]?.uv;
     if (!uv) return null;
-    const x = uv.x * 820;
-    const y = (1 - uv.y) * 570;
-    const index = boardCells.findIndex((cell) => x >= cell.x && x <= cell.x + cell.w &&
+    const x = uv.x * BOARD_SIZE.width;
+    const y = (1 - uv.y) * BOARD_SIZE.height;
+    const index = BOARD_CELLS.findIndex((cell) => x >= cell.x && x <= cell.x + cell.w &&
       y >= cell.y && y <= cell.y + cell.h);
     return index === DEFENSES.length ? 'next' : DEFENSES[index]?.id ?? null;
   }
 
-  function updateCommandBoard(state, viewerPose, ray) {
+  function updateCommandBoard(state, viewerPose, ray, deploymentNotice = '') {
     const visible = Boolean(viewerPose && state.phase === 'intermission');
     if (visible && board.visible && ray === undefined) return;
     if (visible && !board.visible) {
       viewerMatrix.fromArray(viewerPose.transform.matrix);
-      board.position.set(0, -0.21, -2.35).applyMatrix4(viewerMatrix);
+      board.position.set(0, -0.16, -2.02).applyMatrix4(viewerMatrix);
       board.quaternion.setFromRotationMatrix(viewerMatrix);
     }
     board.visible = visible;
     if (!visible) return;
     const selected = stageOption(ray);
-    const key = [state.wave, state.credits, ...Object.values(state.levels), selected].join('/');
+    const key = [state.wave, state.credits, ...Object.values(state.levels), selected, deploymentNotice].join('/');
     if (key === boardKey) return;
     boardKey = key;
     const context = boardContext;
+    const { width, height } = BOARD_SIZE;
     context.fillStyle = '#0b1624';
-    context.fillRect(0, 0, 820, 570);
+    context.fillRect(0, 0, width, height);
     context.fillStyle = '#6ee7d2';
-    context.fillRect(0, 0, 820, 6);
-    context.font = 'bold 38px sans-serif';
-    context.fillText('部署防御装备', 30, 64);
-    context.font = '24px sans-serif';
-    context.fillText('补给 ' + state.credits + '    瞄准选项并扣扳机', 300, 63);
-    for (const [index, cell] of boardCells.entries()) {
+    context.fillRect(0, 0, width, 6);
+    context.font = 'bold 48px sans-serif';
+    context.fillText('部署与升级', 20, 64);
+    context.font = 'bold 42px sans-serif';
+    context.textAlign = 'right';
+    context.fillText('补给 ' + state.credits, width - 20, 64);
+    context.textAlign = 'left';
+    for (const [index, cell] of BOARD_CELLS.entries()) {
       const option = DEFENSES[index];
       const id = option?.id ?? 'next';
-      const level = option ? state.levels[id] : 0;
-      const cost = option ? defensePrice(option, level) : 0;
-      const available = !option || level < option.max && state.credits >= cost;
-      context.fillStyle = selected === id ? '#217175' : '#203044';
+      const card = option && defenseCard(state, option, true);
+      const left = cell.x + 16;
+      const right = cell.x + cell.w - 16;
+      context.fillStyle = selected === id ? '#235d66' : '#213447';
       context.fillRect(cell.x, cell.y, cell.w, cell.h);
-      context.fillStyle = available ? '#ecffe8' : '#a1afbd';
-      context.font = 'bold 28px sans-serif';
-      context.fillText(option?.label ?? '开始第 ' + (state.wave + 1) + ' 波', cell.x + 15, cell.y + 43);
-      context.font = '21px sans-serif';
-      const caption = option ? option.detail + ' · ' + (level >= option.max ? '已满' : cost + ' 补给')
-        : WAVES[state.wave]?.name;
-      context.fillText(caption, cell.x + 15, cell.y + 81, cell.w - 30);
+      context.fillStyle = '#f4ffef';
+      context.font = 'bold 42px sans-serif';
+      if (!card) {
+        context.fillText('开始第 ' + (state.wave + 1) + ' 波', left, cell.y + 58);
+        context.font = '34px sans-serif';
+        context.textAlign = 'right';
+        context.fillText(WAVES[state.wave]?.name, right, cell.y + 58);
+        context.textAlign = 'left';
+        continue;
+      }
+      context.fillText(option.label, left, cell.y + 46);
+      context.fillStyle = '#a7eee2';
+      context.font = '700 37px sans-serif';
+      context.textAlign = 'right';
+      context.fillText(card.count, right, cell.y + 46);
+      context.textAlign = 'left';
+      context.fillStyle = '#d9e8ea';
+      context.font = '34px sans-serif';
+      context.fillText(card.effect, left, cell.y + 87);
+      if (card.detail) context.fillText(card.detail, left, cell.y + 125);
+      context.font = '700 37px sans-serif';
+      context.fillStyle = '#f4ffef';
+      context.fillText(card.nextPrice, left, cell.y + 167);
+      context.fillStyle = '#ffd29e';
+      context.textAlign = 'right';
+      context.fillText(card.reason, right, cell.y + 167);
+      context.textAlign = 'left';
     }
+    context.fillStyle = '#a7eee2';
+    context.font = '600 34px sans-serif';
+    context.fillText(deploymentNotice || '瞄准选项，扣扳机', 20, 506);
     boardTexture.needsUpdate = true;
   }
 
@@ -462,6 +499,7 @@ export function createArena(canvas) {
         scene.add(line);
       }
       line.visible = true;
+      line.renderOrder = board.visible ? board.renderOrder + 1 : 0;
       line.position.copy(ray.origin);
       line.quaternion.setFromUnitVectors(forward, ray.direction);
     }
@@ -549,7 +587,7 @@ export function createArena(canvas) {
     if (event.destroyed) burst(destination, color, 8);
   }
 
-  function update(state, dt, time, aimedDrone, immersive, hint, ppGunView) {
+  function update(state, dt, time, aimedDrone, xrView) {
     const active = new Set();
     for (const drone of state.enemies) {
       active.add(drone.id);
@@ -610,25 +648,18 @@ export function createArena(canvas) {
     core.crystal.position.y = 1.66 + Math.sin(time * 2.4) * 0.12;
     core.cage.rotation.y = -time * 0.19;
     core.material.color.set(state.shield > 30 ? CYAN : AMBER);
-    panel.visible = immersive;
-    if (panel.visible) {
-      if (ppGunView) {
-        viewerMatrix.fromArray(ppGunView.pose.transform.matrix);
-        panel.position.set(0, 0.27, -1.35).applyMatrix4(viewerMatrix);
-        panel.quaternion.setFromRotationMatrix(viewerMatrix);
-        panel.scale.setScalar(0.21);
-      } else {
-        panel.position.set(0, 3.11, -9.65);
-        panel.quaternion.identity();
-        panel.scale.setScalar(1);
-      }
-      panel.material.depthTest = !ppGunView;
-      panel.material.depthWrite = !ppGunView;
-      panel.renderOrder = ppGunView ? 2 : 0;
-      const nextKey = [state.phase, state.shield, state.wave, state.ammo, state.grenadeAmmo, state.weaponMode,
-        state.credits, state.shots, hint, ppGunView?.status].join('/');
+    panel.visible = Boolean(xrView);
+    if (xrView) {
+      // Leave the center clear for enemies and calibration targets.
+      viewerMatrix.fromArray(xrView.pose.transform.matrix);
+      panel.position.set(0, board.visible ? 0.52 : 0.30, -1.35).applyMatrix4(viewerMatrix);
+      panel.quaternion.setFromRotationMatrix(viewerMatrix);
+      const weapon = weaponStatus(state);
+      const remaining = remainingEnemies(state);
+      const nextKey = [state.phase, state.shield, state.wave, weapon.name, weapon.ammo, weapon.status,
+        remaining, xrView.prompt?.[0], xrView.prompt?.[1]].join('/');
       if (nextKey !== panelKey) {
-        drawXRPanel(context, state, hint, ppGunView?.status);
+        drawXRPanel(context, state, weapon, remaining, xrView.prompt);
         texture.needsUpdate = true;
         panelKey = nextKey;
       }

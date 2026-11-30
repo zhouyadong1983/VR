@@ -24,19 +24,72 @@ export const WAVES = [
 export const WAVE_COUNT = WAVES.length;
 
 export const DEFENSES = [
-  { id: 'rifle', label: '主武器升级', detail: '提升伤害和连发速度', price: 70, max: 3 },
-  { id: 'grenade', label: '榴弹升级', detail: '扩大虚拟爆震范围', price: 65, max: 3 },
+  { id: 'rifle', label: '主武器升级', detail: '增伤、加快连发与装填', price: 70, max: 3 },
+  { id: 'grenade', label: '榴弹升级', detail: '扩大爆震范围并增伤', price: 65, max: 3 },
   { id: 'turret', label: '防空炮', detail: '自动拦截逼近目标', price: 85, max: 2 },
-  { id: 'bunker', label: '碉堡', detail: '吸收核心所受伤害', price: 70, max: 2 },
+  { id: 'bunker', label: '碉堡', price: 70, max: 2 },
 ];
 export const TURRET_SITES = [{ x: -5.9, y: 1.4, z: 2.4 }, { x: 5.9, y: 1.4, z: 2.4 }];
 export const BUNKER_SITES = [{ x: -3.1, y: 0, z: -5.0 }, { x: 3.1, y: 0, z: -5.0 }];
 const LANES = [-10, 8, -5, 4, 10, -8, 0];
 const BREACH_Z = -9;
 const SPAWN_Z = -49;
+const MAX_SHIELD = 100;
+const BUNKER_SHIELD_RESTORE = 18;
+const BUNKER_REDUCTION_PERCENT = 18;
+const WEAPON_PHASE_STATUS = { ready: '待开战', wave: '可发射', intermission: '部署中', won: '已结束', lost: '已结束' };
 
 export function defensePrice(option, level) {
   return option.price + level * 35;
+}
+
+export function remainingEnemies(state) {
+  return state.leftToSpawn + state.enemies.length;
+}
+
+export function weaponStatus(state) {
+  const grenade = state.weaponMode === 'grenade';
+  const ammo = grenade ? state.grenadeAmmo : state.ammo;
+  const capacity = grenade ? 1 : MAGAZINE_SIZE;
+  const reloading = (grenade ? state.grenadeReload : state.reloadTime) > 0;
+  const status = reloading ? '装填中' : WEAPON_PHASE_STATUS[state.phase];
+  return { name: grenade ? '榴弹' : '主武器', ammo, capacity, reloading, status };
+}
+
+export function defenseCard(state, option, compact = false) {
+  const { id, max } = option;
+  const level = state.levels[id];
+  const full = level >= max;
+  const price = defensePrice(option, level);
+  const shortfall = price - state.credits;
+  const isStructure = id === 'turret' || id === 'bunker';
+  const reason = full ? (isStructure ? '已满额' : '已满级')
+    : shortfall > 0 ? (compact ? '缺 ' : '补给不足 · 缺 ') + shortfall : '';
+  const count = level + '/' + max;
+  const countLabel = isStructure ? '已部署 ' : '等级 ';
+  let effect = option.detail;
+  let detail = '';
+  if (id === 'turret') {
+    detail = '炮位 ' + ['未部署', '左侧', '左侧、右侧'][level];
+  } else if (id === 'bunker') {
+    effect = '立即回盾 +' + BUNKER_SHIELD_RESTORE + '（上限 ' + MAX_SHIELD + '%）';
+    detail = '每座减伤 ' + BUNKER_REDUCTION_PERCENT + '% · 当前 ' + level * BUNKER_REDUCTION_PERCENT + '%';
+  }
+  if (compact) {
+    if (id === 'rifle') {
+      effect = '增伤 · 加快连发';
+      detail = '缩短装填';
+    } else if (id === 'grenade') {
+      effect = '增伤 · 扩大爆震';
+    } else if (id === 'turret') {
+      effect = '自动拦截';
+    } else if (id === 'bunker') {
+      effect = '回盾最多 +' + BUNKER_SHIELD_RESTORE;
+      detail = '每座减伤 ' + BUNKER_REDUCTION_PERCENT + '%';
+    }
+  }
+  const nextPrice = full ? '' : '下次 ' + price + (compact ? '' : ' 补给');
+  return { count: compact ? count : countLabel + count, effect, detail, nextPrice, reason };
 }
 
 export function createGame(random = Math.random) {
@@ -49,7 +102,7 @@ export function createGame(random = Math.random) {
   reset();
 
   function reset() {
-    Object.assign(state, { phase: 'ready', wave: 0, shield: 100, ammo: MAGAZINE_SIZE, score: 0,
+    Object.assign(state, { phase: 'ready', wave: 0, shield: MAX_SHIELD, ammo: MAGAZINE_SIZE, score: 0,
       kills: 0, shots: 0, hits: 0, enemies: [], projectiles: [], leftToSpawn: 0, reloadTime: 0,
       grenadeAmmo: 1, grenadeReload: 0, weaponMode: 'rifle', credits: 0,
       levels: { rifle: 0, grenade: 0, turret: 0, bunker: 0 } });
@@ -84,7 +137,7 @@ export function createGame(random = Math.random) {
     if (level >= option.max || state.credits < price) return false;
     state.credits -= price;
     state.levels[id]++;
-    if (id === 'bunker') state.shield = Math.min(100, state.shield + 18);
+    if (id === 'bunker') state.shield = Math.min(MAX_SHIELD, state.shield + BUNKER_SHIELD_RESTORE);
     return true;
   }
 
@@ -128,7 +181,7 @@ export function createGame(random = Math.random) {
   }
 
   function damageCore(amount) {
-    state.shield = Math.max(0, state.shield - Math.ceil(amount * (1 - state.levels.bunker * 0.18)));
+    state.shield = Math.max(0, state.shield - Math.ceil(amount * (1 - state.levels.bunker * (BUNKER_REDUCTION_PERCENT / 100))));
   }
 
   function advanceDrones(dt, events) {
