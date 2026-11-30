@@ -512,7 +512,8 @@ async function startImmersiveGame(session) {
         const ray = arena.showPPGun(input);
         const grip = ppGun.readSideInputs().buttons?.grip;
         const weaponChanged = input.usable && grip === true && gripArmed && game.state.phase === 'wave';
-        gripArmed = input.usable && grip !== true;
+        // A missing sample cannot confirm that Grip was released.
+        gripArmed = input.usable && grip === false;
         if (weaponChanged) changeWeapon();
         if (input.usable && game.state.phase === 'ready') {
           const setup = input.calibrationSource === 'saved' ? '已使用上次安装配置'
