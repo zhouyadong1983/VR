@@ -27,6 +27,12 @@ $files = @{
     '/assets/rifle.ogg' = 'assets/rifle.ogg'
     '/assets/grenade.ogg' = 'assets/grenade.ogg'
     '/assets/explosion.ogg' = 'assets/explosion.ogg'
+    '/assets/enemy-shout-1.wav' = 'assets/enemy-shout-1.wav'
+    '/assets/enemy-shout-2.wav' = 'assets/enemy-shout-2.wav'
+    '/assets/enemy-shout-3.wav' = 'assets/enemy-shout-3.wav'
+    '/assets/enemy-down-1.wav' = 'assets/enemy-down-1.wav'
+    '/assets/enemy-down-2.wav' = 'assets/enemy-down-2.wav'
+    '/assets/enemy-down-3.wav' = 'assets/enemy-down-3.wav'
     '/vendor/three.module.min.js' = 'vendor/three.module.min.js'
     '/vendor/three.core.min.js' = 'vendor/three.core.min.js'
     '/vendor/LICENSE.three.txt' = 'vendor/LICENSE.three.txt'
@@ -38,6 +44,7 @@ $types = @{
     '.js' = 'text/javascript; charset=utf-8'
     '.txt' = 'text/plain; charset=utf-8'
     '.ogg' = 'audio/ogg'
+    '.wav' = 'audio/wav'
 }
 $ascii = [System.Text.Encoding]::ASCII
 

@@ -7,3 +7,12 @@ Q009, “Q009's weapon sounds”, CC BY-SA 3.0.
 https://opengameart.org/content/q009s-weapon-sounds
 https://creativecommons.org/licenses/by-sa/3.0/
 The sound files are unedited. The license text is in Q009-LICENSE.txt.
+
+enemy-shout-1.wav through enemy-shout-3.wav and enemy-down-1.wav through enemy-down-3.wav
+Fictional Japanese game voices synthesized with Open JTalk HTS Voice “Mei”,
+released by the MMDAgent Project Team. Copyright 2009–2013 Nagoya Institute
+of Technology, Department of Computer Science. CC BY 3.0.
+https://www.mmdagent.jp/
+https://creativecommons.org/licenses/by/3.0/
+Produced with pyopenjtalk-plus 0.4.1.post10. Voice pitch, speed, layering,
+and dynamics were modified. See MEI-LICENSE.txt.

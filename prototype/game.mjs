@@ -8,10 +8,10 @@ const OPPONENTS = {
   command: { hp: 22, speed: 2.8, radius: 0.87, damage: 34, points: 900, height: 2.00 },
 };
 export const SQUAD = [
-  { name: '一号队友', x: -1.66, z: 3.92, interval: 6.8 },
-  { name: '二号队友', x: -0.78, z: 4.15, interval: 7.5 },
-  { name: '三号队友', x:  0.78, z: 4.15, interval: 7.1 },
-  { name: '四号队友', x:  1.66, z: 3.92, interval: 7.8 },
+  { name: '一号队友', x: -1.66, z: 3.92, interval: 5.2 },
+  { name: '二号队友', x: -0.78, z: 4.15, interval: 5.7 },
+  { name: '三号队友', x:  0.78, z: 4.15, interval: 5.35 },
+  { name: '四号队友', x:  1.66, z: 3.92, interval: 5.9 },
 ];
 const REGROUP_TIME = 1.8;
 export const MAX_ACTIVE_OPPONENTS = 18;
@@ -28,16 +28,16 @@ export function strikeWarning(state) {
   return STRIKES[state.hazards[0]?.kind]?.label ?? '';
 }
 export const WAVES = [
-  ['山道初探', 's s s s s s'],
-  ['侧径来敌', 'r s r s s r s'],
-  ['岩坪前锋', 's h r s h r s h'],
-  ['双径并进', 'r r h r s h r h r'],
-  ['山坡牵制', 'h r g s r h g r h s r s'],
-  ['崖道夹击', 'g r r h g r h g r h r h s r'],
-  ['山腰强攻', 'h h g r h g r h g h r s r h s r'],
-  ['岭口增援', 'r h g r c h g r h g r h r s r h r s'],
-  ['群峰来敌', 'g r h g r c h r h g h r h r s h r g r s r h'],
-  ['最后一程', 'h g r c g h r h g c h r g h r s h r g r h s r h r'],
+  ['山道初探', 's s s s s s r s'],
+  ['侧径来敌', 'r s r s s r s r s s'],
+  ['岩坪前锋', 's h r s h r s h h r s r'],
+  ['双径并进', 'r r h r s h r h r r h s r h'],
+  ['山坡牵制', 'h r g s r h g r h s r s g r s h r'],
+  ['崖道夹击', 'g r r h g r h g r h r h s r g r h r s g'],
+  ['山腰强攻', 'h h g r h g r h g h r s r h s r h r g h s r h'],
+  ['岭口增援', 'r h g r c h g r h g r h r s r h r s r g h s r h g r'],
+  ['群峰来敌', 'g r h g r c h r h g h r h r s h r g r s r h h r g c r h s'],
+  ['最后一程', 'h g r c g h r h g c h r g h r s h r g r h s r h r g r h r c h r s'],
 ].map(([name, formation]) => ({
   name, types: formation.split(' ').map((letter) => ({s:'scout', r:'striker', h:'heavy', g:'siege', c:'command'})[letter]),
 }));
@@ -54,6 +54,8 @@ export const BUNKER_SITES = [{ x: -4.8, z: 3.9 }, { x: 4.8, z: 3.9 }];
 const LANES = [-8.2, 7.8, -4.5, 3.7, 8.4, -7.2, 0];
 const BREACH_Z = -4.2;
 const SPAWN_Z = -49;
+const SHOUT_Z = -34;
+const ALLY_SUPPORT_Z = -32;
 const MAX_DEFENSE = 100;
 const STONEWALL_RESTORE = 18;
 const STONEWALL_REDUCTION_PERCENT = 18;
@@ -133,7 +135,7 @@ export function createGame(random = Math.random) {
       kills: 0, shots: 0, hits: 0, enemies: [], projectiles: [], leftToSpawn: 0, reloadTime: 0,
       grenadeAmmo: 1, grenadeReload: 0, weaponMode: 'rifle', credits: 0,
       evacuation: 0, regroup: 0, reunited: false, hazards: [],
-      allies: SQUAD.map((member, index) => ({ ...member, cooldown: 3.0 + index * 0.65, supports: 0 })),
+      allies: SQUAD.map(member => ({ ...member, cooldown: 0, supports: 0 })),
       levels: { rifle: 0, grenade: 0, turret: 0, bunker: 0 } });
     fireDelay = 0;
     turretTimers.fill(0);
@@ -144,7 +146,10 @@ export function createGame(random = Math.random) {
     state.phase = 'wave';
     state.wave = number;
     state.leftToSpawn = WAVES[number - 1].types.length;
-    spawnDelay = 0.50;
+    spawnDelay = 0.42 - (number - 1) * 0.018;
+    for (const [index, ally] of state.allies.entries()) {
+      ally.cooldown = 1.15 + index * 0.62;
+    }
     turretTimers.fill(0.35);
     strikeTimers.clear();
     for (const [kind, strike] of Object.entries(STRIKES)) {
@@ -191,12 +196,12 @@ export function createGame(random = Math.random) {
     const height = stats.height * (0.97 + random() * 0.06);
     state.enemies.push({
       ...stats, id: ++enemyId, kind, lane, x: lane, y: trailHeight(SPAWN_Z) + height * 0.56, z: SPAWN_Z, age: 0,
-      hp: stats.hp + Math.floor(progress / 3), speed: stats.speed * (1 + progress * 0.035),
+      hp: stats.hp + Math.floor(progress / 3), speed: stats.speed * (1.025 + progress * 0.045),
       damage: stats.damage + Math.floor(progress * 0.6), attackTimer: 1.7,
-      height, moving: true, wobble: random() * Math.PI * 2,
+      height, moving: true, hasShouted: false, wobble: random() * Math.PI * 2,
     });
     state.leftToSpawn--;
-    spawnDelay = Math.max(0.60, 1.34 - progress * 0.078);
+    spawnDelay = 1.17 - progress * 0.073;
   }
 
   function reload() {
@@ -205,13 +210,16 @@ export function createGame(random = Math.random) {
     return true;
   }
 
-  function damageEnemy(opponent, amount) {
+  function damageEnemy(opponent, amount, events) {
+    if (opponent.hp <= 0) return false;
     opponent.hp -= amount;
     if (opponent.hp > 0) return false;
     state.enemies.splice(state.enemies.indexOf(opponent), 1);
     state.kills++;
     state.score += opponent.points;
     state.credits += Math.ceil(opponent.points / 13);
+    // Tick-based damage emits here. The primary weapon reports through shoot().
+    events?.push({ type: 'enemyDown', opponent });
     return true;
   }
 
@@ -231,6 +239,10 @@ export function createGame(random = Math.random) {
       const sway = opponent.kind === 'striker' ? 1.15 : 0.32;
       opponent.x = opponent.lane * (0.25 + distanceLeft * 0.75) + Math.sin(opponent.age * 2.2 + opponent.wobble) * sway;
       opponent.y = trailHeight(opponent.z) + opponent.height * 0.56;
+      if (!opponent.hasShouted && opponent.z >= SHOUT_Z && opponent.z < BREACH_Z) {
+        opponent.hasShouted = true;
+        events.push({ type: 'enemyShout', opponent });
+      }
       if (holding) {
         opponent.attackTimer -= dt;
         if (opponent.attackTimer <= 0) {
@@ -275,14 +287,21 @@ export function createGame(random = Math.random) {
       ally.cooldown = Math.max(0, ally.cooldown - dt);
       if (ally.cooldown > 0) continue;
       let target;
+      let priority = -Infinity;
       for (const opponent of state.enemies) {
-        if (opponent.z < -27 || Math.abs(opponent.x - ally.x) > 5.1) continue;
-        if (!target || opponent.z > target.z) target = opponent;
+        const lateralDistance = Math.abs(opponent.x - ally.x);
+        if (opponent.z < ALLY_SUPPORT_Z || lateralDistance > 6.1) continue;
+        const candidatePriority = opponent.z - lateralDistance * 1.3;
+        if (candidatePriority > priority) {
+          priority = candidatePriority;
+          target = opponent;
+        }
       }
       if (!target) continue;
       ally.cooldown = ally.interval;
       ally.supports++;
-      const destroyed = damageEnemy(target, 1);
+      const damage = state.wave >= 6 ? 2 : 1;
+      const destroyed = damageEnemy(target, damage, events);
       events.push({ type: 'allySupport', index, opponent: target, destroyed });
     }
   }
@@ -298,7 +317,7 @@ export function createGame(random = Math.random) {
       }
       if (!target) continue;
       turretTimers[index] = 0.83;
-      const destroyed = damageEnemy(target, 2 + Number(state.wave >= 7));
+      const destroyed = damageEnemy(target, 2 + Number(state.wave >= 7), events);
       events.push({ type: 'turretShot', index, opponent: target, destroyed });
     }
   }
@@ -314,7 +333,7 @@ export function createGame(random = Math.random) {
       for (const opponent of [...state.enemies]) {
         const distance = Math.hypot(end.x - opponent.x, end.y - opponent.y, end.z - opponent.z);
         if (distance > radius + opponent.radius) continue;
-        damageEnemy(opponent, Math.max(1, Math.round(damage * (1 - 0.58 * Math.min(distance / radius, 1)))));
+        damageEnemy(opponent, Math.max(1, Math.round(damage * (1 - 0.58 * Math.min(distance / radius, 1)))), events);
         hit = true;
       }
       if (hit) state.hits++;
