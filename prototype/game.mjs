@@ -1,11 +1,12 @@
 export const MAGAZINE_SIZE = 30;
 
 const OPPONENTS = {
-  scout:   { hp: 1, speed: 4.2, radius: 0.73, damage:  7, points: 100, height: 1.73 },
-  striker: { hp: 2, speed: 6.1, radius: 0.69, damage: 10, points: 150, height: 1.69 },
-  heavy:   { hp: 5, speed: 3.4, radius: 0.83, damage: 17, points: 260, height: 1.90 },
-  siege:   { hp: 6, speed: 3.1, radius: 0.77, damage: 19, points: 340, height: 1.76 },
-  command: { hp: 22, speed: 2.8, radius: 0.87, damage: 34, points: 900, height: 2.00 },
+  scout:   { hp: 2, speed: 4.2, radius: 0.68, damage:  7, points: 100, height: 1.73 },
+  striker: { hp: 3, speed: 6.1, radius: 0.67, damage: 10, points: 150, height: 1.69 },
+  heavy:   { hp: 5, speed: 3.4, radius: 0.78, damage: 17, points: 260, height: 1.90 },
+  siege:   { hp: 6, speed: 3.1, radius: 0.75, damage: 19, points: 340, height: 1.76 },
+  command: { hp: 13, speed: 2.8, radius: 0.83, damage: 33, points: 900, height: 1.86 },
+  tank:    { hp: 16, speed: 2.25, radius: 1.46, damage: 24, points: 1100, height: 2.30 },
 };
 export const SQUAD = [
   { name: '一号队友', x: -1.66, z: 3.92, interval: 5.2 },
@@ -14,11 +15,16 @@ export const SQUAD = [
   { name: '四号队友', x:  1.66, z: 3.92, interval: 5.9 },
 ];
 const REGROUP_TIME = 1.8;
-export const MAX_ACTIVE_OPPONENTS = 18;
+export const MAX_ACTIVE_OPPONENTS = 26;
+export const BOMB_RELEASE_PROGRESS = .45;
+
+export function aircraftPosition(progress) {
+  return { x: -18 + progress * 36, y: 6.45, z: -27 };
+}
 // The strike cues and timings are arcade rules for the fictional scenario.
 export const STRIKES = {
-  air: { label: '空袭预警', firstWave: 3, startsAt: 5.7, repeatAfter: 14.5,
-    warningTime: 4.0, damage: 6, x: -.66, z: -1.15 },
+  air: { label: '空袭预警', firstWave: 3, startsAt: 5.7, repeatAfter: 13.8,
+    warningTime: 5.1, damage: 6, x: -.66, z: -1.15 },
   artillery: { label: '炮击预警', firstWave: 4, startsAt: 10.3, repeatAfter: 16.7,
     warningTime: 3.1, damage: 5, x: .72, z: -4.2 },
 };
@@ -28,18 +34,18 @@ export function strikeWarning(state) {
   return STRIKES[state.hazards[0]?.kind]?.label ?? '';
 }
 export const WAVES = [
-  ['山道初探', 's s s s s s r s'],
-  ['侧径来敌', 'r s r s s r s r s s'],
-  ['岩坪前锋', 's h r s h r s h h r s r'],
-  ['双径并进', 'r r h r s h r h r r h s r h'],
-  ['山坡牵制', 'h r g s r h g r h s r s g r s h r'],
-  ['崖道夹击', 'g r r h g r h g r h r h s r g r h r s g'],
-  ['山腰强攻', 'h h g r h g r h g h r s r h s r h r g h s r h'],
-  ['岭口增援', 'r h g r c h g r h g r h r s r h r s r g h s r h g r'],
-  ['群峰来敌', 'g r h g r c h r h g h r h r s h r g r s r h h r g c r h s'],
-  ['最后一程', 'h g r c g h r h g c h r g h r s h r g r h s r h r g r h r c h r s'],
-].map(([name, formation]) => ({
-  name, types: formation.split(' ').map((letter) => ({s:'scout', r:'striker', h:'heavy', g:'siege', c:'command'})[letter]),
+  ['山道初探', 's s r s s r s s r s s s'],
+  ['侧径来敌', 'r s r s s r s r s s r h s r s'],
+  ['岩坪前锋', 's h r s h r s h h r s r g r s h r s'],
+  ['双径并进', 'r r h r s h r h g r h s r h r g s h r s r'],
+  ['山坡牵制', 'h r g s r h g r h s r c g r s h r r g h s r h r'],
+  ['崖道夹击', 'g r r h g r h g r h r h s r g r c h r s g r h r s r h r'],
+  ['山腰强攻', 'h h g r h g r h t g h r s r h s r h r g h s r h r h g r s r h s'],
+  ['岭口增援', 'r h g r c h g r h t g r h r s r h r s r g h s r h t g r r h r g s r h r'],
+  ['群峰来敌', 'g r h g r c h r h g h t r h r s h r g r s r h h r g c r h s t h g r h r s r h g r'],
+  ['最后一程', 'h g r c g h r h t g c h r g h r s h r g r h t s r h r g r h r c h r t s r h g r h r s h g r t'],
+].map(([name, formation]) => ({ name,
+  types: formation.split(' ').map(letter => ({s:'scout', r:'striker', h:'heavy', g:'siege', c:'command', t:'tank'})[letter]),
 }));
 export const WAVE_COUNT = WAVES.length;
 
@@ -52,9 +58,10 @@ export const DEFENSES = [
 export const TURRET_SITES = [{ x: -4.8, y: 1.4, z: 5.15 }, { x: 4.8, y: 1.4, z: 5.15 }];
 export const BUNKER_SITES = [{ x: -4.8, z: 3.9 }, { x: 4.8, z: 3.9 }];
 const LANES = [-8.2, 7.8, -4.5, 3.7, 8.4, -7.2, 0];
+const FIRING_LINES = { siege: -20, command: -23, tank: -16 };
 const BREACH_Z = -4.2;
 const SPAWN_Z = -49;
-const SHOUT_Z = -34;
+const SHOUT_Z = -45;
 const ALLY_SUPPORT_Z = -32;
 const MAX_DEFENSE = 100;
 const STONEWALL_RESTORE = 18;
@@ -135,7 +142,7 @@ export function createGame(random = Math.random) {
       kills: 0, shots: 0, hits: 0, enemies: [], projectiles: [], leftToSpawn: 0, reloadTime: 0,
       grenadeAmmo: 1, grenadeReload: 0, weaponMode: 'rifle', credits: 0,
       evacuation: 0, regroup: 0, reunited: false, hazards: [],
-      allies: SQUAD.map(member => ({ ...member, cooldown: 0, supports: 0 })),
+      allies: SQUAD.map(member => ({ ...member, cooldown: 0, supports: 0, target: null })),
       levels: { rifle: 0, grenade: 0, turret: 0, bunker: 0 } });
     fireDelay = 0;
     turretTimers.fill(0);
@@ -192,16 +199,18 @@ export function createGame(random = Math.random) {
     const kind = wave[index];
     const stats = OPPONENTS[kind];
     const progress = state.wave - 1;
-    const lane = LANES[(index + progress * 3) % LANES.length];
+    const lane = LANES[(index + progress * 3) % LANES.length] * (kind === 'tank' ? .61 : 1);
     const height = stats.height * (0.97 + random() * 0.06);
+    const maxHp = stats.hp + Math.floor(progress / 3);
     state.enemies.push({
       ...stats, id: ++enemyId, kind, lane, x: lane, y: trailHeight(SPAWN_Z) + height * 0.56, z: SPAWN_Z, age: 0,
-      hp: stats.hp + Math.floor(progress / 3), speed: stats.speed * (1.025 + progress * 0.045),
+      maxHp, hp: maxHp, speed: stats.speed * (1.025 + progress * 0.045),
       damage: stats.damage + Math.floor(progress * 0.6), attackTimer: 1.7,
-      height, moving: true, hasShouted: false, wobble: random() * Math.PI * 2,
+      height, moving: true, hasShouted: false, hasCloseShouted: false, wobble: random() * Math.PI * 2,
     });
     state.leftToSpawn--;
-    spawnDelay = 1.17 - progress * 0.073;
+    const pace = .94 - progress * .052;
+    spawnDelay = progress < 3 ? pace : pace * (index % 5 === 4 ? 1.55 : .62);
   }
 
   function reload() {
@@ -219,7 +228,7 @@ export function createGame(random = Math.random) {
     state.score += opponent.points;
     state.credits += Math.ceil(opponent.points / 13);
     // Tick-based damage emits here. The primary weapon reports through shoot().
-    events?.push({ type: 'enemyDown', opponent });
+    events?.push({ type: opponent.kind === 'tank' ? 'tankDestroyed' : 'enemyDown', opponent });
     return true;
   }
 
@@ -231,22 +240,26 @@ export function createGame(random = Math.random) {
     for (let index = state.enemies.length - 1; index >= 0; index--) {
       const opponent = state.enemies[index];
       opponent.age += dt;
-      const firesAtRange = opponent.kind === 'siege' || opponent.kind === 'command';
-      const holding = firesAtRange && opponent.z >= (opponent.kind === 'command' ? -23 : -20);
+      const holding = opponent.z >= FIRING_LINES[opponent.kind];
       opponent.moving = !holding;
       if (opponent.moving) opponent.z += opponent.speed * dt;
       const distanceLeft = Math.max(0, (BREACH_Z - opponent.z) / (BREACH_Z - SPAWN_Z));
       const sway = opponent.kind === 'striker' ? 1.15 : 0.32;
       opponent.x = opponent.lane * (0.25 + distanceLeft * 0.75) + Math.sin(opponent.age * 2.2 + opponent.wobble) * sway;
       opponent.y = trailHeight(opponent.z) + opponent.height * 0.56;
-      if (!opponent.hasShouted && opponent.z >= SHOUT_Z && opponent.z < BREACH_Z) {
-        opponent.hasShouted = true;
-        events.push({ type: 'enemyShout', opponent });
+      if (opponent.kind !== 'tank' && opponent.z < BREACH_Z) {
+        const firstShout = !opponent.hasShouted && opponent.z >= SHOUT_Z;
+        const closeShout = !opponent.hasCloseShouted && opponent.z >= -24;
+        if (firstShout || closeShout) {
+          opponent.hasShouted = true;
+          if (closeShout) opponent.hasCloseShouted = true;
+          events.push({ type: 'enemyShout', opponent });
+        }
       }
       if (holding) {
         opponent.attackTimer -= dt;
         if (opponent.attackTimer <= 0) {
-          opponent.attackTimer = opponent.kind === 'command' ? 3.0 : 3.6;
+          opponent.attackTimer = opponent.kind === 'tank' ? 4.0 : 3.25;
           damageDefense(Math.round(opponent.damage * 0.36));
           events.push({ type: 'bombard', opponent });
         }
@@ -267,9 +280,14 @@ export function createGame(random = Math.random) {
         continue;
       }
       const { x, z, warningTime, repeatAfter } = STRIKES[kind];
-      state.hazards.push({ kind, progress: 0, warningTime, x, z, y: trailHeight(z) });
+      const hazard = { kind, progress: 0, warningTime, x, z, y: trailHeight(z) };
+      if (kind === 'air') {
+        hazard.maxHp = state.wave >= 8 ? 10 : 7;
+        hazard.hp = hazard.maxHp;
+      }
+      state.hazards.push(hazard);
       events.push({ type: 'strikeWarning', kind });
-      if (state.wave >= 7) strikeTimers.set(kind, repeatAfter);
+      if (state.wave >= 6) strikeTimers.set(kind, repeatAfter);
       else strikeTimers.delete(kind);
     }
     for (let index = state.hazards.length - 1; index >= 0; index--) {
@@ -285,8 +303,7 @@ export function createGame(random = Math.random) {
   function advanceAllies(dt, events) {
     for (const [index, ally] of state.allies.entries()) {
       ally.cooldown = Math.max(0, ally.cooldown - dt);
-      if (ally.cooldown > 0) continue;
-      let target;
+      let target = null;
       let priority = -Infinity;
       for (const opponent of state.enemies) {
         const lateralDistance = Math.abs(opponent.x - ally.x);
@@ -297,10 +314,11 @@ export function createGame(random = Math.random) {
           target = opponent;
         }
       }
-      if (!target) continue;
+      ally.target = target;
+      if (!target || ally.cooldown > 0) continue;
       ally.cooldown = ally.interval;
       ally.supports++;
-      const damage = state.wave >= 6 ? 2 : 1;
+      const damage = state.wave >= 6 ? 3 : 2;
       const destroyed = damageEnemy(target, damage, events);
       events.push({ type: 'allySupport', index, opponent: target, destroyed });
     }
@@ -390,19 +408,36 @@ export function createGame(random = Math.random) {
     return events;
   }
 
-  function target(origin, direction) {
+  function raySphere(origin, direction, x, y, z, radius) {
+    const dx = x - origin.x;
+    const dy = y - origin.y;
+    const dz = z - origin.z;
+    const along = dx * direction.x + dy * direction.y + dz * direction.z;
+    if (along <= 0) return Infinity;
+    const offsetSquared = Math.max(0, dx * dx + dy * dy + dz * dz - along * along);
+    const radiusSquared = radius * radius;
+    return offsetSquared > radiusSquared ? Infinity : Math.max(.02, along - Math.sqrt(radiusSquared - offsetSquared));
+  }
+
+  function target(origin, direction, includeAircraft = true) {
     let best = null;
+    let closest = Infinity;
     for (const opponent of state.enemies) {
-      const x = opponent.x - origin.x;
-      const y = opponent.y - origin.y;
-      const z = opponent.z - origin.z;
-      const along = x * direction.x + y * direction.y + z * direction.z;
-      if (along <= 0) continue;
-      const radiusSquared = opponent.radius ** 2;
-      const offsetSquared = Math.max(0, x * x + y * y + z * z - along * along);
-      if (offsetSquared > radiusSquared) continue;
-      const distance = Math.max(0.02, along - Math.sqrt(radiusSquared - offsetSquared));
-      if (!best || distance < best.distance) best = { opponent, distance };
+      const { x, y, z, height, radius, kind } = opponent;
+      const head = kind === 'tank' ? Infinity : raySphere(origin, direction, x, y + height * .343, z, height * .126);
+      const distance = head < Infinity ? head : raySphere(origin, direction, x, y, z, radius);
+      if (distance < closest) {
+        closest = distance;
+        best = { opponent, distance, headshot: head < Infinity };
+      }
+    }
+    const air = includeAircraft && state.hazards.find(hazard => hazard.kind === 'air' && hazard.hp > 0);
+    if (air) {
+      const { x, y, z } = aircraftPosition(air.progress);
+      const distance = Math.min(raySphere(origin, direction, x, y, z, 1.48),
+        raySphere(origin, direction, x, y + .33, z + 1.25, .92),
+        raySphere(origin, direction, x, y - .33, z - 1.25, .92));
+      if (distance < closest) best = { aircraft: air, distance };
     }
     return best;
   }
@@ -416,7 +451,20 @@ export function createGame(random = Math.random) {
     const hit = target(origin, direction);
     if (!hit) return { type: 'miss', distance: 64, reloading };
     state.hits++;
-    const destroyed = damageEnemy(hit.opponent, 1 + state.levels.rifle);
+    const damage = 1 + state.levels.rifle;
+    if (hit.aircraft) {
+      const aircraft = hit.aircraft;
+      aircraft.hp = Math.max(0, aircraft.hp - damage);
+      if (aircraft.hp > 0) return { type: 'airHit', distance: hit.distance, reloading };
+      const intercepted = aircraft.progress < BOMB_RELEASE_PROGRESS;
+      if (intercepted) state.hazards.splice(state.hazards.indexOf(aircraft), 1);
+      state.score += 500;
+      state.credits += 35;
+      return { type: 'airDown', distance: hit.distance, intercepted, reloading };
+    }
+    const { opponent, headshot } = hit;
+    const bodyDamage = opponent.hp === opponent.maxHp ? Math.min(damage, opponent.hp - 1) : damage;
+    const destroyed = damageEnemy(opponent, headshot ? opponent.hp : bodyDamage);
     return { type: destroyed ? 'destroyed' : 'hit', ...hit, reloading };
   }
 
@@ -434,7 +482,7 @@ export function createGame(random = Math.random) {
 
   function launchGrenade(origin, direction) {
     if (state.phase !== 'wave' || !state.grenadeAmmo) return false;
-    const hit = target(origin, direction);
+    const hit = target(origin, direction, false);
     const distance = Math.min(56, hit?.distance ?? distanceToTrail(origin, direction));
     const end = hit ? {x: hit.opponent.x, y: hit.opponent.y, z: hit.opponent.z} : {
       x: origin.x + direction.x * distance, y: trailHeight(origin.z + direction.z * distance) + .15,

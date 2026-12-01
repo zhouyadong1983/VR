@@ -55,7 +55,7 @@ const sounds = {
 const weaponClips = ['rifle', 'grenade', 'explosion'];
 const noiseEffects = [...weaponClips, 'reload', 'loaded'];
 const enemyVoices = {
-  enemyShout: { clips: ['enemy-shout-1', 'enemy-shout-2', 'enemy-shout-3'], volume: 0.32, gap: 1.15 },
+  enemyShout: { clips: ['enemy-shout-1', 'enemy-shout-2', 'enemy-shout-3', 'enemy-shout-4', 'enemy-shout-5'], volume: 0.39, gap: 0.46 },
   enemyDown: { clips: ['enemy-down-1', 'enemy-down-2', 'enemy-down-3'], volume: 0.24, gap: 0.26 },
 };
 
@@ -147,7 +147,7 @@ function playSound(name) {
 }
 
 function playEnemyVoice(cue) {
-  if (muted || audio?.state !== 'running' || activeEnemyVoices.size >= 2) return;
+  if (muted || audio?.state !== 'running' || activeEnemyVoices.size >= 3) return;
   const now = audio.currentTime;
   if (now < (nextEnemyVoiceAt.get(cue) ?? 0)) return;
   const voice = enemyVoices[cue];
@@ -270,9 +270,15 @@ function fire(ray) {
   playSound('rifle');
   if (result.reloading) playSound('reload');
   if (result.type === 'miss') return;
-  if (result.type === 'destroyed') playEnemyVoice('enemyDown');
-  playSound(result.type);
-  $('feedback').textContent = result.type === 'destroyed' ? '+' + result.opponent.points : '命中';
+  const tankDestroyed = result.type === 'destroyed' && result.opponent.kind === 'tank';
+  if (result.type === 'destroyed' && !tankDestroyed) playEnemyVoice('enemyDown');
+  if (result.type === 'airDown' || tankDestroyed) playSound('explosion');
+  else playSound(result.type === 'airHit' ? 'hit' : result.type);
+  $('feedback').textContent = result.type === 'airDown' ? (result.intercepted ? '已拦截空袭' : '击落飞机')
+    : result.type === 'airHit' ? '击中飞机'
+    : tankDestroyed ? '击毁坦克'
+    : result.headshot ? '爆头 +' + result.opponent.points
+    : result.type === 'destroyed' ? '+' + result.opponent.points : '命中';
   feedbackTime = 0.42;
 }
 
@@ -339,7 +345,7 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
       teamAssistTime = 1.5;
     }
     if (event.type === 'won' || event.type === 'lost') controllerHeld = null;
-    playSound(event.type === 'strikeImpact' ? 'explosion' : event.type);
+    playSound(event.type === 'strikeImpact' || event.type === 'tankDestroyed' ? 'explosion' : event.type);
   }
 
   const desktopAim = !immersive && arena.aim(pointer.x, pointer.y);
