@@ -7,19 +7,25 @@
       "sources": [
         {
           "path": "/user/hand/left/input/trigger",
-          "mode": "button",
+          "mode": "trigger",
           "inputs": {
             "click": {
               "output": "/actions/ppguncheck/in/trigger"
+            },
+            "pull": {
+              "output": "/actions/ppguncheck/in/trigger_value"
             }
           }
         },
         {
           "path": "/user/hand/right/input/trigger",
-          "mode": "button",
+          "mode": "trigger",
           "inputs": {
             "click": {
               "output": "/actions/ppguncheck/in/trigger"
+            },
+            "pull": {
+              "output": "/actions/ppguncheck/in/trigger_value"
             }
           }
         },

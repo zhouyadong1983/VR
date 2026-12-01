@@ -334,6 +334,8 @@ export function createPPGunInput() {
       waitingForRelease: Boolean(actionsAvailable && releaseRequired),
       triggerDown,
       presses: packet.presses,
+      digitalDowns: packet.triggerDigitalDowns,
+      analogPeak: packet.triggerAnalogPeak,
       pose: { transform: {
         position: new Vector3().setFromMatrixPosition(poseMatrix),
         orientation: new Quaternion().setFromRotationMatrix(poseMatrix),

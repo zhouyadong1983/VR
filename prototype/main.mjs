@@ -17,6 +17,7 @@ const reticle = $('reticle');
 const pointer = { x: 0, y: 0, visible: false };
 let pointerHeld = false;
 let keyboardHeld = false;
+let backupTriggerQueued = false;
 let controllerHeld = null;
 let lastTime = 0;
 let lastPhase;
@@ -409,6 +410,7 @@ function connectDesktop() {
   function clearHeld() {
     pointerHeld = false;
     keyboardHeld = false;
+    backupTriggerQueued = false;
   }
   window.addEventListener('pointerup', () => { pointerHeld = false; });
   window.addEventListener('pointercancel', () => { pointerHeld = false; pointer.visible = false; });
@@ -417,7 +419,14 @@ function connectDesktop() {
     if (event.defaultPrevented || event.target instanceof HTMLButtonElement || event.repeat) return;
     if (event.code === 'KeyG') changeWeapon();
     if (event.code === 'KeyR' && game.reload()) playSound('reload');
-    if (xrSession) return;
+    if (xrSession) {
+      if (ppGun && event.code === 'KeyF' && !event.altKey && !event.ctrlKey && !event.metaKey &&
+          xrSession.visibilityState === 'visible') {
+        event.preventDefault();
+        backupTriggerQueued = true;
+      }
+      return;
+    }
     if (event.code === 'Space' && game.state.phase === 'wave') {
       event.preventDefault();
       enableAudio();
@@ -484,6 +493,7 @@ async function startImmersiveGame(session) {
   xrSession = session;
   pointerHeld = false;
   keyboardHeld = false;
+  backupTriggerQueued = false;
   lastTime = 0;
   movement?.clear();
   arena.resetPlayer();
@@ -503,6 +513,7 @@ async function startImmersiveGame(session) {
     $('game').classList.remove('xr-active');
     vrButton.textContent = '进入 VR';
     controllerHeld = null;
+    backupTriggerQueued = false;
     lastTime = 0;
     movement?.clear();
     arena.resetPlayer();
@@ -538,6 +549,7 @@ async function startImmersiveGame(session) {
     const drawStereo = arena.stereoDraw(layer);
     let calibrationTargets;
     let gripArmed = false;
+    let backupTriggerEnabled = false;
     if (ppGun) {
       function resetRoom() {
         calibrationTargets = undefined;
@@ -593,10 +605,13 @@ async function startImmersiveGame(session) {
       lastTime = 0;
       ppGun?.requireRelease();
       movement?.clear();
+      backupTriggerQueued = false;
       gripArmed = false;
     });
 
     function draw(time, frame, viewerPose) {
+      const backupRequested = backupTriggerQueued;
+      backupTriggerQueued = false;
       if (!viewerPose?.views.length) {
         lastTime = 0;
         ppGun?.requireRelease();
@@ -613,8 +628,11 @@ async function startImmersiveGame(session) {
         calibrationTargets ??= arena.placeCalibrationTargets(viewerPose);
         const input = ppGun.update(viewerPose, calibrationTargets);
         let hint = input.hint;
-        xrView.prompt = ppgunPrompt(input);
-        paused = !input.usable;
+        const backupDown = backupRequested && input.calibrated;
+        if (backupDown) backupTriggerEnabled = true;
+        const backupReady = backupTriggerEnabled && input.calibrated;
+        xrView.prompt = backupReady ? undefined : ppgunPrompt(input);
+        paused = !(input.usable || backupReady);
         if (!paused && ['wave', 'intermission'].includes(game.state.phase)) {
           arena.movePlayer(movement.read(true), frameDelta(time), viewerPose);
         }
@@ -632,24 +650,30 @@ async function startImmersiveGame(session) {
         if (ray) {
           rays.push(game.state.phase === 'wave' && game.state.weaponMode === 'grenade' ? arena.grenadeRay(ray, true) : ray);
         }
-        if (input.triggerDown && ['ready', 'won', 'lost'].includes(game.state.phase)) {
+        const firingDown = input.down || backupDown;
+        if ((input.triggerDown || backupDown) && ['ready', 'won', 'lost'].includes(game.state.phase)) {
           startGame();
-          if (input.down && ray) fire(ray);
+          if (firingDown && ray) fire(ray);
           ppGun.requireRelease();
-        } else if (ray && input.down && game.state.phase === 'intermission') {
+        } else if (ray && firingDown && game.state.phase === 'intermission') {
           stageAction(arena.stageOption(ray));
           ppGun.requireRelease();
         } else if (ray && !weaponChanged) {
-          if (input.down) fire(ray);
+          if (firingDown) fire(ray);
           if (input.held) heldAim = ray;
         }
         const tracked = input.pose ? '跟踪中' : '未取得';
-        const trigger = input.waitingForRelease ? '等待松开' : input.actionsAvailable ? '已就绪' : '未就绪';
+        const trigger = input.waitingForRelease ? '等待松开' : !input.actionsAvailable ? '未就绪'
+          : input.digitalDowns !== undefined && input.presses === 0 ? '绑定有效，待实扣' : '已就绪';
         if (input.waitingForRelease) hint = PPGUN_PROMPTS.release.join(' · ');
         const axis = input.steamAxis ? ' · HTC ' + input.physicalAxis +
           (input.calibrated ? ' = SteamVR ' : ' ↔ 待确认 ') + input.steamAxis : '';
         const status = '位姿 ' + tracked + ' · 扳机 ' + trigger + ' · 扣动 ' + (input.presses ?? '—') + axis;
-        const report = status + ' · 发射 ' + game.state.shots + (hint ? ' · ' + hint : '');
+        const triggerDetail = input.digitalDowns === undefined ? '' : ' · 数字按下 ' + input.digitalDowns +
+          ' · 最大行程 ' + (input.analogPeak === null ? '无数据' : Math.round(input.analogPeak * 100) + '%');
+        const backupHint = backupReady ? ' · F 键备用已启用' : '';
+        const report = status + ' · 发射 ' + game.state.shots + triggerDetail + backupHint +
+          (hint ? ' · ' + hint : '');
         if (ppGunStatus.textContent !== report) ppGunStatus.textContent = report;
         ppGunStatus.hidden = false;
       } else if (ppGun) {
