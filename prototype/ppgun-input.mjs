@@ -244,7 +244,7 @@ export function createPPGunInput() {
     forceRecalibration = false;
   }
 
-  function initializeMount(viewerPose, poseMatrix) {
+  function initializeMount(viewerPose, poseMatrix, triggerDown) {
     const heading = horizontalForward(new Matrix4().fromArray(viewerPose.transform.matrix));
     const toTracker = poseMatrix.clone().invert();
     const aim = (heading.lengthSq() > 0.5 ? heading : FORWARD.clone()).transformDirection(toTracker);
@@ -263,10 +263,12 @@ export function createPPGunInput() {
       ? autoSample.count + 1 : 1;
     autoSample = { sequence: packet.sequence, axis: axis.name, up, count };
     mountEstimate = mountOnSteamAxis(axis, up);
-    if (count >= AUTO_ALIGNMENT_SAMPLES) {
+    // The verified mount already fixes the aiming axis. A fresh trigger press
+    // while level can confirm its roll without waiting for eight more samples.
+    if (count >= AUTO_ALIGNMENT_SAMPLES || (knownMount && triggerDown)) {
       alignment = mountEstimate;
       calibrationSource = 'automatic';
-      requireRelease();
+      if (!triggerDown) requireRelease();
     }
   }
 
@@ -308,11 +310,13 @@ export function createPPGunInput() {
     const down = actionsAvailable && !releaseRequired && packet.presses > presses;
     presses = packet.presses;
 
-    if (!alignment && forceRecalibration && down) captureCalibration(viewerPose, targets, head, tracker);
+    const calibrating = !alignment && forceRecalibration;
+    if (calibrating && down) captureCalibration(viewerPose, targets, head, tracker);
 
     const poseMatrix = xrFromSteam.clone().multiply(tracker);
-    if (!alignment) initializeMount(viewerPose, poseMatrix);
-    const firingDown = Boolean(alignment && down && !releaseRequired);
+    const triggerDown = Boolean(down && !calibrating);
+    if (!alignment) initializeMount(viewerPose, poseMatrix, triggerDown);
+    const firingDown = Boolean(alignment && triggerDown);
     if (firingDown && calibrationSource === 'automatic') {
       saveCalibration(calibrationKey, alignment, 'automatic');
       calibrationSource = 'confirmed';
@@ -327,6 +331,8 @@ export function createPPGunInput() {
       hint: !actionsAvailable ? actionHint
         : alignment ? undefined : forceRecalibration ? calibrationHint ?? (nearSample ? FAR_HINT : NEAR_HINT) : AUTO_HINT,
       actionsAvailable,
+      waitingForRelease: Boolean(actionsAvailable && releaseRequired),
+      triggerDown,
       presses: packet.presses,
       pose: { transform: {
         position: new Vector3().setFromMatrixPosition(poseMatrix),

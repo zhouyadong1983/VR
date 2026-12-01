@@ -463,15 +463,18 @@ async function connectXR() {
 const PPGUN_PROMPTS = {
   tracking: ['等待输入追踪', '检查电脑窗口'],
   trigger: ['扳机未就绪', '检查电脑端绑定'],
+  release: ['松开扳机', '再扣动一次'],
+  focus: ['VR 未在前台', '关闭 SteamVR 菜单'],
   near: ['对准橙色近靶', '稳住后扣扳机'],
   far: ['对准蓝色远靶', '稳住后扣扳机'],
   mount: ['平举并停稳', 'Tracker 朝上'],
 };
 
 function ppgunPrompt(input) {
-  if (input.usable) return;
   if (!input.pose) return PPGUN_PROMPTS.tracking;
   if (!input.actionsAvailable) return PPGUN_PROMPTS.trigger;
+  if (input.waitingForRelease) return PPGUN_PROMPTS.release;
+  if (input.usable) return;
   if (input.calibrationStep === 0) return PPGUN_PROMPTS.near;
   if (input.calibrationStep === 1) return PPGUN_PROMPTS.far;
   return PPGUN_PROMPTS.mount;
@@ -628,20 +631,21 @@ async function startImmersiveGame(session) {
         }
         if (ray) {
           rays.push(game.state.phase === 'wave' && game.state.weaponMode === 'grenade' ? arena.grenadeRay(ray, true) : ray);
-          if (input.down && game.state.phase === 'intermission') {
-            stageAction(arena.stageOption(ray));
-            ppGun.requireRelease();
-          } else if (!weaponChanged && input.down && ['ready', 'won', 'lost'].includes(game.state.phase)) {
-            startGame();
-            fire(ray);
-            ppGun.requireRelease();
-          } else if (!weaponChanged) {
-            if (input.down) fire(ray);
-            if (input.held) heldAim = ray;
-          }
+        }
+        if (input.triggerDown && ['ready', 'won', 'lost'].includes(game.state.phase)) {
+          startGame();
+          if (input.down && ray) fire(ray);
+          ppGun.requireRelease();
+        } else if (ray && input.down && game.state.phase === 'intermission') {
+          stageAction(arena.stageOption(ray));
+          ppGun.requireRelease();
+        } else if (ray && !weaponChanged) {
+          if (input.down) fire(ray);
+          if (input.held) heldAim = ray;
         }
         const tracked = input.pose ? '跟踪中' : '未取得';
-        const trigger = input.actionsAvailable ? '已就绪' : '未就绪';
+        const trigger = input.waitingForRelease ? '等待松开' : input.actionsAvailable ? '已就绪' : '未就绪';
+        if (input.waitingForRelease) hint = PPGUN_PROMPTS.release.join(' · ');
         const axis = input.steamAxis ? ' · HTC ' + input.physicalAxis +
           (input.calibrated ? ' = SteamVR ' : ' ↔ 待确认 ') + input.steamAxis : '';
         const status = '位姿 ' + tracked + ' · 扳机 ' + trigger + ' · 扣动 ' + (input.presses ?? '—') + axis;
@@ -650,6 +654,10 @@ async function startImmersiveGame(session) {
         ppGunStatus.hidden = false;
       } else if (ppGun) {
         arena.showPPGun(null);
+        xrView.prompt = PPGUN_PROMPTS.focus;
+        const report = PPGUN_PROMPTS.focus.join(' · ');
+        if (ppGunStatus.textContent !== report) ppGunStatus.textContent = report;
+        ppGunStatus.hidden = false;
         gripArmed = false;
       } else {
         for (const source of session.inputSources) {
