@@ -53,49 +53,6 @@ public static partial class TrackerProbe
         if (bridge != null) bridge.Join(1000);
     }
 
-    private sealed class BridgeTrigger
-    {
-        public int Presses { get; private set; }
-        public int DigitalDowns { get; private set; }
-        public float AnalogPeak { get; private set; }
-        public bool Held { get; private set; }
-        private bool digitalArmed;
-        private bool analogArmed;
-        private bool analogHeld;
-
-        public void ResetDevice()
-        {
-            digitalArmed = false;
-            analogArmed = false;
-            Held = false;
-            analogHeld = false;
-            DigitalDowns = 0;
-            AnalogPeak = 0;
-        }
-
-        public bool Sample(bool digitalActive, DigitalAction digital, float? travel)
-        {
-            bool digitalHeld = digitalActive && digital.State != 0;
-            if (digitalHeld && digital.Changed != 0) DigitalDowns++;
-            if (travel.HasValue) AnalogPeak = Math.Max(AnalogPeak, travel.Value);
-            analogHeld = travel.HasValue && travel.Value >= (analogHeld ? 0.42f : 0.65f);
-            bool held = digitalHeld || analogHeld;
-            bool down = !Held && ((digitalArmed && digitalHeld) || (analogArmed && analogHeld));
-            // An input path that drops out must report a release before it can fire again.
-            digitalArmed = digitalActive && (!digitalHeld || digitalArmed);
-            analogArmed = travel.HasValue && (!analogHeld || analogArmed);
-            Held = held;
-            if (down) Presses++;
-            return down;
-        }
-    }
-
-    private static uint ActionDevice(ActionProbe actions, ulong origin, SortedSet<uint> boundDevices)
-    {
-        uint device = actions.ResolveDevice(origin);
-        return device == uint.MaxValue && boundDevices.Count == 1 ? boundDevices.Min : device;
-    }
-
     private static void StreamTracker(IntPtr table, ActionProbe actions)
     {
         var getPoses = Slot<GetPoses>(table, 11);
@@ -105,34 +62,37 @@ public static partial class TrackerProbe
         var poll = Slot<PollEvent>(table, 29);
         var poses = new Pose[DeviceCount];
         var boundDevices = new SortedSet<uint>();
-        var analogBoundDevices = new SortedSet<uint>();
-        var trigger = new BridgeTrigger();
+        ulong previousOrigin = 0;
+        uint originDevice = uint.MaxValue;
         uint previousDevice = uint.MaxValue;
         string calibrationKey = null;
         bool knownPPGunMount = false;
         int sequence = 0;
+        int presses = 0;
+        bool armed = false;
+        bool lastHeld = false;
         Pose pressHead = new Pose();
         Pose pressTracker = new Pose();
 
         while (!stopBridge)
         {
             getPoses(TrackingUniverseStanding, 0, poses, DeviceCount);
-            var action = new DigitalAction();
-            var analog = new AnalogAction();
-            int updateError = actions.Update();
-            int actionError = updateError == 0 ? actions.ReadTrigger(out action) : updateError;
-            bool analogAvailable = updateError == 0 && actions.ReadTravel(out analog);
+            DigitalAction action;
+            int actionError = actions.Read(out action);
             if (sequence % 40 == 0)
             {
                 boundDevices.Clear();
-                analogBoundDevices.Clear();
                 actions.ReadBoundDevices(boundDevices);
-                actions.ReadBoundDevices(analogBoundDevices, true);
             }
 
-            uint digitalDevice = ActionDevice(actions, action.Origin, boundDevices);
-            uint analogDevice = ActionDevice(actions, analog.Origin, analogBoundDevices);
-            uint tracker = SelectTracker(poses, deviceClass, digitalDevice == uint.MaxValue ? analogDevice : digitalDevice);
+            if (action.Origin != previousOrigin)
+            {
+                previousOrigin = action.Origin;
+                originDevice = actions.ResolveDevice(previousOrigin);
+            }
+            uint actionDevice = originDevice;
+            if (actionDevice == uint.MaxValue && boundDevices.Count == 1) actionDevice = boundDevices.Min;
+            uint tracker = SelectTracker(poses, deviceClass, actionDevice);
             bool deviceChanged = tracker != previousDevice;
             string nextKey = deviceChanged || sequence % 40 == 0
                 ? ReadCalibrationKey(readText, getRole, tracker, out knownPPGunMount) : calibrationKey;
@@ -140,21 +100,24 @@ public static partial class TrackerProbe
             {
                 previousDevice = tracker;
                 calibrationKey = nextKey;
-                trigger.ResetDevice();
+                armed = false;
+                lastHeld = false;
                 pressHead = new Pose();
                 pressTracker = new Pose();
             }
 
             bool tracked = tracker < DeviceCount && poses[tracker].Valid != 0;
-            bool digitalActive = actionError == 0 && action.Active != 0 && tracked && digitalDevice == tracker;
-            float? travel = analogAvailable && tracked && analogDevice == tracker
-                ? (float?)Math.Max(0f, Math.Min(1f, analog.Travel)) : null;
-            bool actionActive = digitalActive || travel.HasValue;
-            if (trigger.Sample(digitalActive, action, travel))
+            bool actionActive = actionError == 0 && action.Active != 0 && tracked && actionDevice == tracker;
+            bool held = actionActive && action.State != 0;
+            if (!actionActive) armed = false;
+            else if (!held) armed = true;
+            else if (armed && !lastHeld)
             {
+                presses++;
                 pressHead = poses[0];
                 pressTracker = poses[tracker];
             }
+            lastHeld = held;
 
             var message = new StringBuilder(460);
             string status = !tracked ? "no_tracker" : poses[0].Valid == 0 ? "no_head" : "ready";
@@ -164,12 +127,8 @@ public static partial class TrackerProbe
             message.Append(",\"knownPPGunMount\":").Append(knownPPGunMount ? "true" : "false")
                 .Append(",\"actionActive\":").Append(actionActive ? "true" : "false")
                 .Append(",\"actionError\":").Append(actionError)
-                .Append(",\"held\":").Append(trigger.Held ? "true" : "false")
-                .Append(",\"presses\":").Append(trigger.Presses)
-                .Append(",\"triggerDigitalDowns\":").Append(trigger.DigitalDowns)
-                .Append(",\"triggerAnalogPeak\":").Append(travel.HasValue
-                    ? trigger.AnalogPeak.ToString("0.000", CultureInfo.InvariantCulture) : "null")
-                .Append(",\"head\":");
+                .Append(",\"held\":").Append(armed && held ? "true" : "false")
+                .Append(",\"presses\":").Append(presses).Append(",\"head\":");
             AppendMatrix(message, poses[0]);
             message.Append(",\"tracker\":");
             AppendMatrix(message, tracked ? poses[tracker] : new Pose());
@@ -181,7 +140,7 @@ public static partial class TrackerProbe
             for (int index = 0; index < SideButtons.Length; index++)
             {
                 string name = SideButtons[index];
-                bool? state = tracked && updateError == 0 ? actions.ReadSideButton(name, tracker) : null;
+                bool? state = tracked && actionError == 0 ? actions.ReadSideButton(name, tracker) : null;
                 if (index > 0) message.Append(',');
                 message.Append('"').Append(name).Append("\":")
                     .Append(state.HasValue ? (state.Value ? "true" : "false") : "null");

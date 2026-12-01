@@ -12,11 +12,6 @@
       "requirement": "optional"
     },
     {
-      "name": "/actions/ppguncheck/in/trigger_value",
-      "type": "vector1",
-      "requirement": "optional"
-    },
-    {
       "name": "/actions/ppguncheck/in/grip",
       "type": "boolean",
       "requirement": "optional"
@@ -49,8 +44,7 @@
       "/actions/ppguncheck/in/trigger": "PPGun trigger",
       "/actions/ppguncheck/in/grip": "Tracker Grip",
       "/actions/ppguncheck/in/menu": "Tracker Menu",
-      "/actions/ppguncheck/in/thumb": "Tracker Thumb",
-      "/actions/ppguncheck/in/trigger_value": "PPGun trigger travel"
+      "/actions/ppguncheck/in/thumb": "Tracker Thumb"
     }
   ]
 }

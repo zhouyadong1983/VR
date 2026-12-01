@@ -124,6 +124,10 @@ try {
         Write-Host "VR input test: $url"
         Write-Host "Game: http://127.0.0.1:$Port/"
     }
+    $buildFile = Join-Path $PSScriptRoot 'BUILD.txt'
+    if (Test-Path -LiteralPath $buildFile -PathType Leaf) {
+        Write-Host (Get-Content -LiteralPath $buildFile -TotalCount 1)
+    }
     Write-Host 'Keep this window open while playing. Press Ctrl+C to stop.'
     if ($OpenBrowser) {
         try { Start-Process -FilePath $url }

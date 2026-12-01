@@ -17,7 +17,6 @@ const reticle = $('reticle');
 const pointer = { x: 0, y: 0, visible: false };
 let pointerHeld = false;
 let keyboardHeld = false;
-let backupTriggerQueued = false;
 let controllerHeld = null;
 let lastTime = 0;
 let lastPhase;
@@ -29,6 +28,7 @@ let muted = false;
 let audio;
 let audioBus;
 const clips = new Map();
+let enemyVoicesLoading = false;
 const activeEnemyVoices = new Set();
 const nextEnemyVoiceAt = new Map();
 let noise;
@@ -69,18 +69,29 @@ function enableAudio() {
     noise = audio.createBuffer(1, Math.round(audio.sampleRate * 0.45), audio.sampleRate);
     const samples = noise.getChannelData(0);
     for (let index = 0; index < samples.length; index++) samples[index] = Math.random() * 2 - 1;
-    const sources = [
-      ...weaponClips.map((name) => [name, 'ogg']),
-      ...Object.values(enemyVoices).flatMap(({ clips: names }) => names.map((name) => [name, 'wav'])),
-    ];
-    for (const [name, extension] of sources) {
-      fetch('./assets/' + name + '.' + extension).then((response) => {
-        if (!response.ok) return null;
-        return response.arrayBuffer().then((bytes) => audio.decodeAudioData(bytes));
-      }).then((buffer) => { if (buffer) clips.set(name, buffer); }).catch(() => {});
-    }
+    for (const name of weaponClips) loadAudioClip(name, 'ogg');
   }
   if (audio.state === 'suspended') audio.resume().catch(() => {});
+  if (game.state.phase !== 'ready') loadEnemyVoiceClips();
+}
+
+async function loadAudioClip(name, extension) {
+  try {
+    const response = await fetch('./assets/' + name + '.' + extension);
+    if (!response.ok) return;
+    clips.set(name, await audio.decodeAudioData(await response.arrayBuffer()));
+  } catch {
+    // A missing audio asset leaves the other sounds and inputs available.
+  }
+}
+
+async function loadEnemyVoiceClips() {
+  if (muted || !audio || enemyVoicesLoading) return;
+  enemyVoicesLoading = true;
+  // Match the older startup requests until the player has entered the first wave.
+  for (const { clips: names } of Object.values(enemyVoices)) {
+    for (const name of names) await loadAudioClip(name, 'wav');
+  }
 }
 
 function playSound(name) {
@@ -242,6 +253,7 @@ function startGame() {
   teamAssistTime = 0;
   deploymentNotice = '';
   game.start();
+  loadEnemyVoiceClips();
   arena.clearEffects();
   updateHud();
 }
@@ -410,7 +422,6 @@ function connectDesktop() {
   function clearHeld() {
     pointerHeld = false;
     keyboardHeld = false;
-    backupTriggerQueued = false;
   }
   window.addEventListener('pointerup', () => { pointerHeld = false; });
   window.addEventListener('pointercancel', () => { pointerHeld = false; pointer.visible = false; });
@@ -419,14 +430,7 @@ function connectDesktop() {
     if (event.defaultPrevented || event.target instanceof HTMLButtonElement || event.repeat) return;
     if (event.code === 'KeyG') changeWeapon();
     if (event.code === 'KeyR' && game.reload()) playSound('reload');
-    if (xrSession) {
-      if (ppGun && event.code === 'KeyF' && !event.altKey && !event.ctrlKey && !event.metaKey &&
-          xrSession.visibilityState === 'visible') {
-        event.preventDefault();
-        backupTriggerQueued = true;
-      }
-      return;
-    }
+    if (xrSession) return;
     if (event.code === 'Space' && game.state.phase === 'wave') {
       event.preventDefault();
       enableAudio();
@@ -472,18 +476,15 @@ async function connectXR() {
 const PPGUN_PROMPTS = {
   tracking: ['等待输入追踪', '检查电脑窗口'],
   trigger: ['扳机未就绪', '检查电脑端绑定'],
-  release: ['松开扳机', '再扣动一次'],
-  focus: ['VR 未在前台', '关闭 SteamVR 菜单'],
   near: ['对准橙色近靶', '稳住后扣扳机'],
   far: ['对准蓝色远靶', '稳住后扣扳机'],
   mount: ['平举并停稳', 'Tracker 朝上'],
 };
 
 function ppgunPrompt(input) {
+  if (input.usable) return;
   if (!input.pose) return PPGUN_PROMPTS.tracking;
   if (!input.actionsAvailable) return PPGUN_PROMPTS.trigger;
-  if (input.waitingForRelease) return PPGUN_PROMPTS.release;
-  if (input.usable) return;
   if (input.calibrationStep === 0) return PPGUN_PROMPTS.near;
   if (input.calibrationStep === 1) return PPGUN_PROMPTS.far;
   return PPGUN_PROMPTS.mount;
@@ -493,7 +494,6 @@ async function startImmersiveGame(session) {
   xrSession = session;
   pointerHeld = false;
   keyboardHeld = false;
-  backupTriggerQueued = false;
   lastTime = 0;
   movement?.clear();
   arena.resetPlayer();
@@ -513,7 +513,6 @@ async function startImmersiveGame(session) {
     $('game').classList.remove('xr-active');
     vrButton.textContent = '进入 VR';
     controllerHeld = null;
-    backupTriggerQueued = false;
     lastTime = 0;
     movement?.clear();
     arena.resetPlayer();
@@ -549,7 +548,6 @@ async function startImmersiveGame(session) {
     const drawStereo = arena.stereoDraw(layer);
     let calibrationTargets;
     let gripArmed = false;
-    let backupTriggerEnabled = false;
     if (ppGun) {
       function resetRoom() {
         calibrationTargets = undefined;
@@ -605,13 +603,10 @@ async function startImmersiveGame(session) {
       lastTime = 0;
       ppGun?.requireRelease();
       movement?.clear();
-      backupTriggerQueued = false;
       gripArmed = false;
     });
 
     function draw(time, frame, viewerPose) {
-      const backupRequested = backupTriggerQueued;
-      backupTriggerQueued = false;
       if (!viewerPose?.views.length) {
         lastTime = 0;
         ppGun?.requireRelease();
@@ -628,11 +623,8 @@ async function startImmersiveGame(session) {
         calibrationTargets ??= arena.placeCalibrationTargets(viewerPose);
         const input = ppGun.update(viewerPose, calibrationTargets);
         let hint = input.hint;
-        const backupDown = backupRequested && input.calibrated;
-        if (backupDown) backupTriggerEnabled = true;
-        const backupReady = backupTriggerEnabled && input.calibrated;
-        xrView.prompt = backupReady ? undefined : ppgunPrompt(input);
-        paused = !(input.usable || backupReady);
+        xrView.prompt = ppgunPrompt(input);
+        paused = !input.usable;
         if (!paused && ['wave', 'intermission'].includes(game.state.phase)) {
           arena.movePlayer(movement.read(true), frameDelta(time), viewerPose);
         }
@@ -649,39 +641,28 @@ async function startImmersiveGame(session) {
         }
         if (ray) {
           rays.push(game.state.phase === 'wave' && game.state.weaponMode === 'grenade' ? arena.grenadeRay(ray, true) : ray);
-        }
-        const firingDown = input.down || backupDown;
-        if ((input.triggerDown || backupDown) && ['ready', 'won', 'lost'].includes(game.state.phase)) {
-          startGame();
-          if (firingDown && ray) fire(ray);
-          ppGun.requireRelease();
-        } else if (ray && firingDown && game.state.phase === 'intermission') {
-          stageAction(arena.stageOption(ray));
-          ppGun.requireRelease();
-        } else if (ray && !weaponChanged) {
-          if (firingDown) fire(ray);
-          if (input.held) heldAim = ray;
+          if (input.down && game.state.phase === 'intermission') {
+            stageAction(arena.stageOption(ray));
+            ppGun.requireRelease();
+          } else if (!weaponChanged && input.down && ['ready', 'won', 'lost'].includes(game.state.phase)) {
+            startGame();
+            fire(ray);
+            ppGun.requireRelease();
+          } else if (!weaponChanged) {
+            if (input.down) fire(ray);
+            if (input.held) heldAim = ray;
+          }
         }
         const tracked = input.pose ? '跟踪中' : '未取得';
-        const trigger = input.waitingForRelease ? '等待松开' : !input.actionsAvailable ? '未就绪'
-          : input.digitalDowns !== undefined && input.presses === 0 ? '绑定有效，待实扣' : '已就绪';
-        if (input.waitingForRelease) hint = PPGUN_PROMPTS.release.join(' · ');
+        const trigger = input.actionsAvailable ? '已就绪' : '未就绪';
         const axis = input.steamAxis ? ' · HTC ' + input.physicalAxis +
           (input.calibrated ? ' = SteamVR ' : ' ↔ 待确认 ') + input.steamAxis : '';
         const status = '位姿 ' + tracked + ' · 扳机 ' + trigger + ' · 扣动 ' + (input.presses ?? '—') + axis;
-        const triggerDetail = input.digitalDowns === undefined ? '' : ' · 数字按下 ' + input.digitalDowns +
-          ' · 最大行程 ' + (input.analogPeak === null ? '无数据' : Math.round(input.analogPeak * 100) + '%');
-        const backupHint = backupReady ? ' · F 键备用已启用' : '';
-        const report = status + ' · 发射 ' + game.state.shots + triggerDetail + backupHint +
-          (hint ? ' · ' + hint : '');
+        const report = status + ' · 发射 ' + game.state.shots + (hint ? ' · ' + hint : '');
         if (ppGunStatus.textContent !== report) ppGunStatus.textContent = report;
         ppGunStatus.hidden = false;
       } else if (ppGun) {
         arena.showPPGun(null);
-        xrView.prompt = PPGUN_PROMPTS.focus;
-        const report = PPGUN_PROMPTS.focus.join(' · ');
-        if (ppGunStatus.textContent !== report) ppGunStatus.textContent = report;
-        ppGunStatus.hidden = false;
         gripArmed = false;
       } else {
         for (const source of session.inputSources) {

@@ -10,7 +10,6 @@ public static partial class TrackerProbe
     private const string ActionInterface = "FnTable:IVRInput_010";
     private const string TestActionSet = "/actions/ppguncheck";
     private const string TriggerAction = TestActionSet + "/in/trigger";
-    private const string TriggerTravel = TestActionSet + "/in/trigger_value";
     private static readonly string[] SideButtons = { "grip", "menu", "thumb" };
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
@@ -24,9 +23,6 @@ public static partial class TrackerProbe
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int ReadDigitalAction(ulong handle, ref DigitalAction action, uint size, ulong source);
-
-    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-    private delegate int ReadAnalogAction(ulong handle, ref AnalogAction action, uint size, ulong source);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)]
     private delegate int GetOrigins(ulong set, ulong action,
@@ -50,14 +46,6 @@ public static partial class TrackerProbe
         [FieldOffset(17)] public byte Changed;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 48)]
-    private struct AnalogAction
-    {
-        [FieldOffset(0)] public byte Active;
-        [FieldOffset(8)] public ulong Origin;
-        [FieldOffset(16)] public float Travel;
-    }
-
     [StructLayout(LayoutKind.Explicit, Size = 144)]
     private struct OriginInfo
     {
@@ -68,12 +56,10 @@ public static partial class TrackerProbe
     {
         private readonly UpdateActions update;
         private readonly ReadDigitalAction read;
-        private readonly ReadAnalogAction readAnalog;
         private readonly GetOrigins findOrigins;
         private readonly ReadOriginInfo readOrigin;
         private ActiveActionSet actionSet;
         private ulong trigger;
-        private ulong triggerTravel;
         private readonly Dictionary<string, ulong> sideHandles = new Dictionary<string, ulong>();
         private int activeSamples;
         private int inactiveSamples;
@@ -90,14 +76,12 @@ public static partial class TrackerProbe
             var actionHandle = Slot<GetActionHandle>(table, 2);
             update = Slot<UpdateActions>(table, 4);
             read = Slot<ReadDigitalAction>(table, 5);
-            readAnalog = Slot<ReadAnalogAction>(table, 6);
             findOrigins = Slot<GetOrigins>(table, 22);
             readOrigin = Slot<ReadOriginInfo>(table, 24);
 
             Check("SetActionManifestPath", load(Encoding.UTF8.GetBytes(Path.GetFullPath(path) + "\0")));
             Check("GetActionSetHandle", setHandle(TestActionSet, ref actionSet.Handle));
             Check("GetActionHandle", actionHandle(TriggerAction, ref trigger));
-            actionHandle(TriggerTravel, ref triggerTravel);
             if (actionSet.Handle == 0 || trigger == 0)
                 throw new InvalidOperationException("SteamVR returned an empty action handle.");
             foreach (string name in SideButtons)
@@ -120,22 +104,11 @@ public static partial class TrackerProbe
             return readOrigin(origin, ref info, 144) == 0 ? info.DeviceIndex : uint.MaxValue;
         }
 
-        public int Update()
-        {
-            return update(ref actionSet, 32, 1);
-        }
-
-        public int ReadTrigger(out DigitalAction state)
+        public int Read(out DigitalAction state)
         {
             state = new DigitalAction();
-            return read(trigger, ref state, 24, 0);
-        }
-
-        public bool ReadTravel(out AnalogAction state)
-        {
-            state = new AnalogAction();
-            return triggerTravel != 0 && readAnalog(triggerTravel, ref state, 48, 0) == 0 &&
-                state.Active != 0 && !float.IsNaN(state.Travel) && !float.IsInfinity(state.Travel);
+            int error = update(ref actionSet, 32, 1);
+            return error == 0 ? read(trigger, ref state, 24, 0) : error;
         }
 
         public bool? ReadSideButton(string name, uint tracker)
@@ -150,9 +123,8 @@ public static partial class TrackerProbe
 
         public void Sample()
         {
-            var state = new DigitalAction();
-            int error = Update();
-            if (error == 0) error = ReadTrigger(out state);
+            DigitalAction state;
+            int error = Read(out state);
             if (error != 0)
             {
                 lastError = error;
@@ -173,12 +145,10 @@ public static partial class TrackerProbe
             if (device != uint.MaxValue) eventDevices.Add(device);
         }
 
-        public int ReadBoundDevices(SortedSet<uint> devices, bool travel = false)
+        public int ReadBoundDevices(SortedSet<uint> devices)
         {
-            ulong handle = travel ? triggerTravel : trigger;
-            if (handle == 0) return 0;
             var origins = new ulong[16];
-            int error = findOrigins(actionSet.Handle, handle, origins, (uint)origins.Length);
+            int error = findOrigins(actionSet.Handle, trigger, origins, (uint)origins.Length);
             if (error == 0)
             {
                 foreach (ulong origin in origins)
