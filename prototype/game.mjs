@@ -17,6 +17,7 @@ export const SQUAD = [
 const REGROUP_TIME = 1.8;
 export const MAX_ACTIVE_OPPONENTS = 26;
 export const BOMB_RELEASE_PROGRESS = .45;
+export const PLAYER_START_Z = 8.65;
 
 export function aircraftPosition(progress) {
   return { x: -18 + progress * 36, y: 6.45, z: -27 };
@@ -73,6 +74,88 @@ export function trailHeight(z) {
   if (z <= -9) return -12.5 + (z + 49) / 40 * 9.25;
   return -3.25 + Math.min(1, (z + 9) / 12.5) * 4.29;
 }
+
+export const TERRAIN_COVER = [
+  ['rock', -3.1, 6.35, 1.05, .83, 1.63],
+  ['rock', 3.15, 7.30, .91, .78, 1.62],
+  ['rock', -6.55, 9.80, 1.18, .99, 1.27],
+  ['tree', -5.15, 7.30, .37, .37, 2.85],
+  ['tree', 5.55, 8.95, .42, .42, 3.05],
+  ['tree', 6.70, 5.95, .34, .34, 2.68],
+  ['rock', -4.4, -5.7, .98, .82, 1.26],
+  ['rock', 4.7, -7.0, .87, .94, 1.54],
+  ['tree', -5.45, -12.8, .36, .36, 2.50],
+  ['rock', 5.32, -15.1, .95, .88, 1.52],
+  ['tree', 6.2, -19.8, .36, .36, 2.72],
+  ['rock', -6.15, -23.6, 1.20, .92, 1.66],
+].map(([kind, x, z, rx, rz, height]) => ({ kind, x, z, rx, rz, height, ground: trailHeight(z) }));
+
+export function coverOccupies(x, z, clearance = 0) {
+  return TERRAIN_COVER.some(cover =>
+    ((x - cover.x) / (cover.rx + clearance)) ** 2 + ((z - cover.z) / (cover.rz + clearance)) ** 2 < 1);
+}
+
+export function firstCoverHit(origin, direction, limit = Infinity) {
+  let nearest = null;
+  let distance = limit;
+  for (const cover of TERRAIN_COVER) {
+    const { kind, x, z, rx, rz, height, ground } = cover;
+    const rxLocal = rx * .92;
+    const rzLocal = rz * .92;
+    const offsetX = (origin.x - x) / rxLocal;
+    const offsetZ = (origin.z - z) / rzLocal;
+    const dx = direction.x / rxLocal;
+    const dz = direction.z / rzLocal;
+    let a = dx * dx + dz * dz;
+    let b = offsetX * dx + offsetZ * dz;
+    let c = offsetX * offsetX + offsetZ * offsetZ - 1;
+    let enter = .02;
+    let exit = distance;
+    if (kind === 'rock') {
+      const ry = height * .52;
+      const offsetY = (origin.y - ground - height * .45) / ry;
+      const dy = direction.y / ry;
+      a += dy * dy;
+      b += offsetY * dy;
+      c += offsetY * offsetY;
+    } else if (Math.abs(direction.y) < 1e-8) {
+      if (origin.y < ground || origin.y > ground + height) continue;
+    } else {
+      const base = (ground - origin.y) / direction.y;
+      const top = (ground + height - origin.y) / direction.y;
+      enter = Math.max(enter, Math.min(base, top));
+      exit = Math.min(exit, Math.max(base, top));
+    }
+    if (a > 1e-8) {
+      const discriminant = b * b - a * c;
+      if (discriminant < 0) continue;
+      const half = Math.sqrt(discriminant);
+      enter = Math.max(enter, (-b - half) / a);
+      exit = Math.min(exit, (-b + half) / a);
+    } else if (c > 0) {
+      continue;
+    }
+    if (enter > exit || enter >= distance) continue;
+    distance = enter;
+    nearest = { cover, distance };
+  }
+  return nearest;
+}
+
+function coverBetween(from, to) {
+  const x = to.x - from.x;
+  const y = to.y - from.y;
+  const z = to.z - from.z;
+  const length = Math.hypot(x, y, z);
+  if (!length) return null;
+  const direction = { x: x / length, y: y / length, z: z / length };
+  const hit = firstCoverHit(from, direction, length);
+  if (!hit) return null;
+  return { x: from.x + direction.x * hit.distance, y: from.y + direction.y * hit.distance,
+    z: from.z + direction.z * hit.distance };
+}
+
+const DEFAULT_DEFENSE_TARGET = { x: 0, y: trailHeight(PLAYER_START_Z) + 1.25, z: PLAYER_START_Z };
 
 export function defensePrice(option, level) {
   return option.price + level * 35;
@@ -236,7 +319,7 @@ export function createGame(random = Math.random) {
     state.shield = Math.max(0, state.shield - Math.ceil(amount * (1 - state.levels.bunker * (STONEWALL_REDUCTION_PERCENT / 100))));
   }
 
-  function advanceOpponents(dt, events) {
+  function advanceOpponents(dt, events, defenseTarget) {
     for (let index = state.enemies.length - 1; index >= 0; index--) {
       const opponent = state.enemies[index];
       opponent.age += dt;
@@ -260,8 +343,9 @@ export function createGame(random = Math.random) {
         opponent.attackTimer -= dt;
         if (opponent.attackTimer <= 0) {
           opponent.attackTimer = opponent.kind === 'tank' ? 4.0 : 3.25;
-          damageDefense(Math.round(opponent.damage * 0.36));
-          events.push({ type: 'bombard', opponent });
+          const impact = coverBetween(opponent, defenseTarget);
+          if (!impact) damageDefense(Math.round(opponent.damage * 0.36));
+          events.push({ type: impact ? 'coverGuard' : 'bombard', opponent, position: impact ?? defenseTarget });
         }
       } else if (opponent.z >= BREACH_Z) {
         state.enemies.splice(index, 1);
@@ -305,11 +389,12 @@ export function createGame(random = Math.random) {
       ally.cooldown = Math.max(0, ally.cooldown - dt);
       let target = null;
       let priority = -Infinity;
+      const origin = { x: ally.x, y: trailHeight(ally.z) + 1.31, z: ally.z };
       for (const opponent of state.enemies) {
         const lateralDistance = Math.abs(opponent.x - ally.x);
         if (opponent.z < ALLY_SUPPORT_Z || lateralDistance > 6.1) continue;
         const candidatePriority = opponent.z - lateralDistance * 1.3;
-        if (candidatePriority > priority) {
+        if (candidatePriority > priority && !coverBetween(origin, opponent)) {
           priority = candidatePriority;
           target = opponent;
         }
@@ -329,9 +414,11 @@ export function createGame(random = Math.random) {
       turretTimers[index] -= dt;
       if (turretTimers[index] > 0) continue;
       let target;
+      const post = TURRET_SITES[index];
+      const origin = { x: post.x, y: post.y + .35, z: post.z };
       for (const opponent of state.enemies) {
-        if (opponent.z < -38) continue;
-        if (!target || opponent.z > target.z) target = opponent;
+        if (opponent.z < -38 || (target && opponent.z <= target.z)) continue;
+        if (!coverBetween(origin, opponent)) target = opponent;
       }
       if (!target) continue;
       turretTimers[index] = 0.83;
@@ -359,7 +446,7 @@ export function createGame(random = Math.random) {
     }
   }
 
-  function tick(dt) {
+  function tick(dt, defenseTarget = DEFAULT_DEFENSE_TARGET) {
     const events = [];
     fireDelay = Math.max(0, fireDelay - dt);
     for (const [timer, ammo, maximum] of [['reloadTime', 'ammo', MAGAZINE_SIZE], ['grenadeReload', 'grenadeAmmo', 1]]) {
@@ -385,7 +472,7 @@ export function createGame(random = Math.random) {
     advanceProjectiles(dt, events);
     advanceTurrets(dt, events);
     advanceAllies(dt, events);
-    advanceOpponents(dt, events);
+    advanceOpponents(dt, events, defenseTarget);
     advanceStrikes(dt, events);
     if (!state.shield) {
       state.phase = 'lost';
@@ -420,8 +507,8 @@ export function createGame(random = Math.random) {
   }
 
   function target(origin, direction, includeAircraft = true) {
-    let best = null;
-    let closest = Infinity;
+    let best = firstCoverHit(origin, direction);
+    let closest = best?.distance ?? Infinity;
     for (const opponent of state.enemies) {
       const { x, y, z, height, radius, kind } = opponent;
       const head = kind === 'tank' ? Infinity : raySphere(origin, direction, x, y + height * .343, z, height * .126);
@@ -450,6 +537,7 @@ export function createGame(random = Math.random) {
     const reloading = !state.ammo && reload();
     const hit = target(origin, direction);
     if (!hit) return { type: 'miss', distance: 64, reloading };
+    if (hit.cover) return { type: 'coverHit', ...hit, reloading };
     state.hits++;
     const damage = 1 + state.levels.rifle;
     if (hit.aircraft) {
@@ -484,7 +572,8 @@ export function createGame(random = Math.random) {
     if (state.phase !== 'wave' || !state.grenadeAmmo) return false;
     const hit = target(origin, direction, false);
     const distance = Math.min(56, hit?.distance ?? distanceToTrail(origin, direction));
-    const end = hit ? {x: hit.opponent.x, y: hit.opponent.y, z: hit.opponent.z} : {
+    const end = hit?.cover ? { x: origin.x + direction.x * distance, y: origin.y + direction.y * distance,
+      z: origin.z + direction.z * distance } : hit ? { x: hit.opponent.x, y: hit.opponent.y, z: hit.opponent.z } : {
       x: origin.x + direction.x * distance, y: trailHeight(origin.z + direction.z * distance) + .15,
       z: origin.z + direction.z * distance,
     };

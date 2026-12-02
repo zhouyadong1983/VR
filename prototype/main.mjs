@@ -270,6 +270,12 @@ function fire(ray) {
   playSound('rifle');
   if (result.reloading) playSound('reload');
   if (result.type === 'miss') return;
+  if (result.type === 'coverHit') {
+    playSound('hit');
+    $('feedback').textContent = '击中掩体';
+    feedbackTime = .42;
+    return;
+  }
   const tankDestroyed = result.type === 'destroyed' && result.opponent.kind === 'tank';
   if (result.type === 'destroyed' && !tankDestroyed) playEnemyVoice('enemyDown');
   if (result.type === 'airDown' || tankDestroyed) playSound('explosion');
@@ -326,7 +332,7 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
   const dt = frameDelta(time);
   lastTime = time;
   const immersive = Boolean(xrSession);
-  const events = paused ? [] : game.tick(dt);
+  const events = paused ? [] : game.tick(dt, arena.defenseTarget(xrView?.pose));
   for (const event of events) {
     if (event.type === 'enemyShout' || event.type === 'enemyDown') {
       playEnemyVoice(event.type);
@@ -355,7 +361,7 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
   }
   const aimed = desktopAim && game.target(desktopAim.origin, desktopAim.direction);
   reticle.hidden = immersive || game.state.phase !== 'wave' || !pointer.visible;
-  reticle.classList.toggle('target', Boolean(aimed));
+  reticle.classList.toggle('target', Boolean(aimed && !aimed.cover));
 
   if (feedbackTime > 0) {
     feedbackTime -= dt;

@@ -1,13 +1,12 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createStereoDraw } from './xr-stereo.mjs';
 import { createPPGunModel, GRENADE_MUZZLE } from './ppgun-model.mjs';
-import { WAVES, DEFENSES, SQUAD, TURRET_SITES, BUNKER_SITES, STRIKES, BOMB_RELEASE_PROGRESS, aircraftPosition, defenseCard, remainingEnemies, strikeWarning, trailHeight, weaponStatus } from './game.mjs';
+import { WAVES, DEFENSES, SQUAD, TURRET_SITES, BUNKER_SITES, STRIKES, BOMB_RELEASE_PROGRESS, PLAYER_START_Z, TERRAIN_COVER, aircraftPosition, coverOccupies, defenseCard, remainingEnemies, strikeWarning, trailHeight, weaponStatus } from './game.mjs';
 
 const CYAN = 0x63fae6;
 const AMBER = 0xff8452;
 const WHITE = 0xffe6c0;
 const UP = new THREE.Vector3(0, 1, 0);
-const PLAYER_START_Z = 8.65;
 const PLAYER_START = new THREE.Vector3(0, trailHeight(PLAYER_START_Z), PLAYER_START_Z);
 const PLATFORM_LIMITS = { left: -8.25, right: 8.25, front: 3.7, back: 15.5 };
 const WALK_SPEED = 1.65;
@@ -53,6 +52,8 @@ const headGeometry = new THREE.IcosahedronGeometry(.146, 1);
 const helmetGeometry = new THREE.CylinderGeometry(.127, .196, .18, 7);
 const capGeometry = new THREE.CylinderGeometry(.163, .170, .105, 6);
 const trunkGeometry = new THREE.CylinderGeometry(.043, .087, 1.36, 5);
+const coverTrunkGeometry = new THREE.CylinderGeometry(.87, 1, 1, 7);
+const coverRockGeometry = new THREE.DodecahedronGeometry(1, 1);
 const cueGeometry = new THREE.OctahedronGeometry(.105);
 const allyGrips = [new THREE.Vector3(-.015, -.045, -.33), new THREE.Vector3(.025, -.075, .03)];
 const pistolGrips = [new THREE.Vector3(-.045, -.06, -.125), new THREE.Vector3(.025, -.09, .04)];
@@ -233,6 +234,39 @@ function buildTerrain(scene) {
     buildStoneWall(ridge, rand, side * 5.0, trailHeight(-9.1), -9.1, 2.8);
     const edge = buildStoneWall(ridge, rand, side * 8.85, trailHeight(9), 8.7, 7.0, 1);
     edge.rotation.y = Math.PI / 2;
+  }
+}
+
+function addTerrainCover(scene) {
+  const rand = randomSequence();
+  const group = new THREE.Group();
+  group.name = '乱石与树木掩体';
+  scene.add(group);
+  for (const [index, cover] of TERRAIN_COVER.entries()) {
+    const { kind, x, z, rx, rz, height, ground } = cover;
+    const site = new THREE.Group();
+    site.name = kind === 'rock' ? '乱石掩体' : '树干掩体';
+    site.position.set(x, ground, z);
+    group.add(site);
+    if (kind === 'rock') {
+      const core = mesh(site, coverRockGeometry, limestone[index % 3], 0, height * .45, 0);
+      core.scale.set(rx, height * .56, rz);
+      for (let piece = 0; piece < 3; piece++) {
+        const angle = (piece + rand()) * 2.094;
+        const fragment = mesh(site, rockGeometry, limestone[(index + piece + 1) % 3],
+          Math.cos(angle) * rx * .92, .15, Math.sin(angle) * rz * .94);
+        fragment.scale.set(.29 + rand() * .24, .20 + rand() * .16, .30 + rand() * .17);
+        fragment.rotation.y = rand() * Math.PI;
+      }
+    } else {
+      mesh(site, coverTrunkGeometry, wood, 0, height / 2, 0).scale.set(rx, height, rz);
+      for (const [dx, dy, dz] of [[-.35,.05,.17],[.37,.19,-.09],[.04,.46,.12]]) {
+        const foliage = mesh(site, coverRockGeometry, autumn[(index + Math.round(dy * 9)) % autumn.length],
+          dx, height + dy, dz);
+        foliage.scale.set(.89, .58, .77);
+        foliage.rotation.y = rand() * Math.PI;
+      }
+    }
   }
 }
 
@@ -573,6 +607,7 @@ export function createArena(canvas) {
 
   buildSky(scene);
   buildTerrain(scene);
+  addTerrainCover(scene);
   const strikeVisuals = buildStrikeVisuals(scene);
   const allies = SQUAD.map(member => {
     const person = buildPerson('ally', member.name);
@@ -712,10 +747,22 @@ export function createArena(canvas) {
     heading.normalize();
     const right = new THREE.Vector3().crossVectors(heading, UP);
     const distance = WALK_SPEED * dt / Math.max(1, Math.hypot(lateral, ahead));
-    rig.position.addScaledVector(heading, ahead * distance).addScaledVector(right, lateral * distance);
-    rig.position.x = THREE.MathUtils.clamp(rig.position.x, PLATFORM_LIMITS.left, PLATFORM_LIMITS.right);
-    rig.position.z = THREE.MathUtils.clamp(rig.position.z, PLATFORM_LIMITS.front, PLATFORM_LIMITS.back);
+    const nextX = THREE.MathUtils.clamp(rig.position.x + (heading.x * ahead + right.x * lateral) * distance,
+      PLATFORM_LIMITS.left, PLATFORM_LIMITS.right);
+    const nextZ = THREE.MathUtils.clamp(rig.position.z + (heading.z * ahead + right.z * lateral) * distance,
+      PLATFORM_LIMITS.front, PLATFORM_LIMITS.back);
+    if (!coverOccupies(nextX, rig.position.z, .24)) rig.position.x = nextX;
+    if (!coverOccupies(rig.position.x, nextZ, .24)) rig.position.z = nextZ;
     rig.position.y = trailHeight(rig.position.z);
+  }
+
+  function defenseTarget(viewerPose) {
+    const head = viewerPose?.transform.matrix;
+    return {
+      x: rig.position.x + (head?.[12] ?? 0),
+      y: rig.position.y + (head ? Math.max(.45, head[13] - .42) : 1.25),
+      z: rig.position.z + (head?.[14] ?? 0),
+    };
   }
 
   function showPPGun(input) {
@@ -896,7 +943,9 @@ export function createArena(canvas) {
       beam.quaternion.setFromUnitVectors(UP, delta.normalize());
       effects.push({ object: beam, life: 0.15, duration: 0.15 });
     }
-    if (result.type !== 'miss') {
+    if (result.type === 'coverHit') {
+      burst(end, result.cover.kind === 'tree' ? 0xb38962 : 0xc3b9a2, 9);
+    } else if (result.type !== 'miss') {
       const heavy = result.type === 'airDown' || result.type === 'destroyed' && result.opponent?.kind === 'tank';
       const defeated = heavy || result.type === 'destroyed';
       burst(end, result.headshot ? CYAN : defeated ? AMBER : WHITE, heavy ? 28 : defeated ? 14 : 6);
@@ -921,7 +970,7 @@ export function createArena(canvas) {
       effects.push({ object: shell, life: 0.43, duration: 0.43,
         animate: (progress) => shell.scale.setScalar(Math.max(0.15, progress * radius)) });
     }
-    if (!['turretShot', 'allySupport', 'bombard'].includes(event.type)) return;
+    if (!['turretShot', 'allySupport', 'bombard', 'coverGuard'].includes(event.type)) return;
     const { opponent, index } = event;
     const target = new THREE.Vector3(opponent.x, opponent.y, opponent.z);
     let origin;
@@ -937,7 +986,7 @@ export function createArena(canvas) {
       origin = supportPosts[index].origin.clone();
     } else {
       origin = target;
-      destination = new THREE.Vector3(0, trailHeight(-8.1) + .18, -8.1);
+      destination = new THREE.Vector3(event.position.x, event.position.y, event.position.z);
       color = 0xc48159;
     }
     const distance = origin.distanceTo(destination);
@@ -946,7 +995,7 @@ export function createArena(canvas) {
     beam.scale.y = distance;
     beam.quaternion.setFromUnitVectors(UP, destination.clone().sub(origin).normalize());
     effects.push({ object: beam, life: 0.13, duration: 0.13 });
-    if (event.destroyed) burst(destination, color, 8);
+    if (event.destroyed || event.type === 'coverGuard') burst(destination, color, 8);
   }
 
   function update(state, dt, time, aimedOpponent, xrView) {
@@ -1123,6 +1172,7 @@ export function createArena(canvas) {
     placeCalibrationTargets,
     movePlayer,
     resetPlayer: () => rig.position.copy(PLAYER_START),
+    defenseTarget,
     drawDesktop: () => renderer.render(scene, camera),
     stereoDraw: (layer) => createStereoDraw(renderer, scene, layer, rig),
   };
