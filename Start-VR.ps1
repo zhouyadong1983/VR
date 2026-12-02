@@ -27,6 +27,14 @@ $files = @{
     '/assets/rifle.ogg' = 'assets/rifle.ogg'
     '/assets/grenade.ogg' = 'assets/grenade.ogg'
     '/assets/explosion.ogg' = 'assets/explosion.ogg'
+    '/assets/enemy-shout-1.wav' = 'assets/enemy-shout-1.wav'
+    '/assets/enemy-shout-2.wav' = 'assets/enemy-shout-2.wav'
+    '/assets/enemy-shout-3.wav' = 'assets/enemy-shout-3.wav'
+    '/assets/enemy-shout-4.wav' = 'assets/enemy-shout-4.wav'
+    '/assets/enemy-shout-5.wav' = 'assets/enemy-shout-5.wav'
+    '/assets/enemy-down-1.wav' = 'assets/enemy-down-1.wav'
+    '/assets/enemy-down-2.wav' = 'assets/enemy-down-2.wav'
+    '/assets/enemy-down-3.wav' = 'assets/enemy-down-3.wav'
     '/vendor/three.module.min.js' = 'vendor/three.module.min.js'
     '/vendor/three.core.min.js' = 'vendor/three.core.min.js'
     '/vendor/LICENSE.three.txt' = 'vendor/LICENSE.three.txt'
@@ -38,6 +46,7 @@ $types = @{
     '.js' = 'text/javascript; charset=utf-8'
     '.txt' = 'text/plain; charset=utf-8'
     '.ogg' = 'audio/ogg'
+    '.wav' = 'audio/wav'
 }
 $ascii = [System.Text.Encoding]::ASCII
 
@@ -116,6 +125,10 @@ try {
     } else {
         Write-Host "VR input test: $url"
         Write-Host "Game: http://127.0.0.1:$Port/"
+    }
+    $buildFile = Join-Path $PSScriptRoot 'BUILD.txt'
+    if (Test-Path -LiteralPath $buildFile -PathType Leaf) {
+        Write-Host (Get-Content -LiteralPath $buildFile -TotalCount 1)
     }
     Write-Host 'Keep this window open while playing. Press Ctrl+C to stop.'
     if ($OpenBrowser) {

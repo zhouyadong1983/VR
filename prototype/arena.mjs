@@ -1,13 +1,12 @@
 import * as THREE from './vendor/three.module.min.js';
 import { createStereoDraw } from './xr-stereo.mjs';
 import { createPPGunModel, GRENADE_MUZZLE } from './ppgun-model.mjs';
-import { WAVES, DEFENSES, SQUAD, TURRET_SITES, BUNKER_SITES, STRIKES, defenseCard, remainingEnemies, strikeWarning, trailHeight, weaponStatus } from './game.mjs';
+import { WAVES, DEFENSES, TURRET_SITES, BUNKER_SITES, STRIKES, BOMB_RELEASE_PROGRESS, BOMB_IMPACT_PROGRESS, PLAYER_START_Z, TERRAIN_COVER, RIDGE_BUNKERS, aircraftPosition, coverOccupies, defenseCard, remainingEnemies, strikeWarning, trailHeight, weaponStatus } from './game.mjs';
 
 const CYAN = 0x63fae6;
 const AMBER = 0xff8452;
 const WHITE = 0xffe6c0;
 const UP = new THREE.Vector3(0, 1, 0);
-const PLAYER_START_Z = 8.65;
 const PLAYER_START = new THREE.Vector3(0, trailHeight(PLAYER_START_Z), PLAYER_START_Z);
 const PLATFORM_LIMITS = { left: -8.25, right: 8.25, front: 3.7, back: 15.5 };
 const WALK_SPEED = 1.65;
@@ -20,35 +19,46 @@ const BOARD_CELLS = [
   { x: 18, y: 532, w: 744, h: 90 },
 ];
 const PHASE_PROMPTS = {
-  ready: ['队长，扣扳机开始', '历史启发 · 结局虚构'],
-  regroup: ['转移完成', '等待队友会合'],
-  won: ['五人已会合', '虚构结局 · 扣扳机重开'],
+  ready: ['扣扳机开始', '历史启发 · 结局虚构'],
+  won: ['转移完成', '虚构结局 · 扣扳机重开'],
   lost: ['演练未完成', '虚构分支 · 扣扳机重开'],
 };
 
 const matte = color => new THREE.MeshLambertMaterial({ color, flatShading: true });
 const limestone = [matte(0x9b9687), matte(0x716d61), matte(0x817f75)];
 const valleyFloor = matte(0x5c5a4f);
+const sandbags = [matte(0x84775f), matte(0x72654e)];
 const autumn = [matte(0xc68b47), matte(0xb7633d), matte(0x9b9a4d), matte(0xccac59), matte(0x826544)];
 const wood = matte(0x5e4735);
 const skin = matte(0xc29673);
 const slate = matte(0x414c4c);
 const leather = matte(0x4e3b2d);
 const helmet = matte(0x6d6040);
-const cloth = matte(0xc3d4c9);
 const uniforms = {
-  ally: matte(0x617d83), scout: matte(0xae9361), striker: matte(0x9d7548),
+  scout: matte(0xae9361), striker: matte(0x9d7548),
   heavy: matte(0x71553b), siege: matte(0x9a7964), command: matte(0x947344),
 };
 const terrainMaterial = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide });
 const teamCue = new THREE.MeshBasicMaterial({ color: 0xffd68e });
+const barBackground = new THREE.MeshBasicMaterial({ color: 0x2d2726, depthWrite: false });
+const barFill = new THREE.MeshBasicMaterial({ color: 0xffa05d, depthWrite: false });
+const barGeometry = new THREE.PlaneGeometry(1, 1);
+const bombNoseAxis = new THREE.Vector3(0, -1, 0);
+const bombPath = new THREE.Vector3();
 const boxGeometry = new THREE.BoxGeometry();
 const rockGeometry = new THREE.IcosahedronGeometry(1, 0);
 const headGeometry = new THREE.IcosahedronGeometry(.146, 1);
 const helmetGeometry = new THREE.CylinderGeometry(.127, .196, .18, 7);
-const capGeometry = new THREE.CylinderGeometry(.163, .170, .105, 6);
 const trunkGeometry = new THREE.CylinderGeometry(.043, .087, 1.36, 5);
+const coverTrunkGeometry = new THREE.CylinderGeometry(.87, 1, 1, 7);
+const coverRockGeometry = new THREE.DodecahedronGeometry(1, 1);
 const cueGeometry = new THREE.OctahedronGeometry(.105);
+const rifleGrips = [new THREE.Vector3(-.015, -.045, -.33), new THREE.Vector3(.025, -.075, .03)];
+const pistolGrips = [new THREE.Vector3(-.045, -.06, -.125), new THREE.Vector3(.025, -.09, .04)];
+const armOrigin = new THREE.Vector3();
+const armHand = new THREE.Vector3();
+const armElbow = new THREE.Vector3();
+const armDelta = new THREE.Vector3();
 
 function mesh(parent, geometry, material, x, y, z) {
   const object = new THREE.Mesh(geometry, material);
@@ -225,43 +235,80 @@ function buildTerrain(scene) {
   }
 }
 
-function nameBadge(name) {
-  const canvas = Object.assign(document.createElement('canvas'), { width: 192, height: 54 });
-  const context = canvas.getContext('2d');
-  context.fillStyle = '#152629';
-  context.fillRect(0, 0, 192, 54);
-  context.fillStyle = '#e0eee7';
-  context.font = 'bold 37px sans-serif';
-  context.textAlign = 'center';
-  context.fillText(name, 96, 41);
-  const map = new THREE.CanvasTexture(canvas);
-  map.colorSpace = THREE.SRGBColorSpace;
-  const badge = new THREE.Sprite(new THREE.SpriteMaterial({ map, fog: false }));
-  badge.scale.set(.77, .217, 1);
-  return badge;
+function addTerrainCover(scene) {
+  const rand = randomSequence();
+  const group = new THREE.Group();
+  group.name = '乱石与树木掩体';
+  scene.add(group);
+  for (const [index, cover] of TERRAIN_COVER.entries()) {
+    const { kind, x, z, rx, rz, height, ground } = cover;
+    const site = new THREE.Group();
+    site.name = kind === 'rock' ? '乱石掩体' : kind === 'tree' ? '树干掩体' : '沙袋掩体';
+    site.position.set(x, ground, z);
+    group.add(site);
+    if (kind === 'sandbag') {
+      for (let row = 0; row < 3; row++) {
+        for (let column = 0; column < 3; column++) {
+          const bag = mesh(site, coverRockGeometry, sandbags[(row + column) % 2],
+            (column - 1) * rx * .64 + (row % 2 - .5) * .10, .145 + row * .255, (rand() - .5) * .06);
+          bag.scale.set(rx * .40, .162, rz * .94);
+        }
+      }
+    } else if (kind === 'rock') {
+      const core = mesh(site, coverRockGeometry, limestone[index % 3], 0, height * .45, 0);
+      core.scale.set(rx, height * .56, rz);
+      for (let piece = 0; piece < 3; piece++) {
+        const angle = (piece + rand()) * 2.094;
+        const fragment = mesh(site, rockGeometry, limestone[(index + piece + 1) % 3],
+          Math.cos(angle) * rx * .92, .15, Math.sin(angle) * rz * .94);
+        fragment.scale.set(.29 + rand() * .24, .20 + rand() * .16, .30 + rand() * .17);
+        fragment.rotation.y = rand() * Math.PI;
+      }
+    } else {
+      mesh(site, coverTrunkGeometry, wood, 0, height / 2, 0).scale.set(rx, height, rz);
+      for (const [dx, dy, dz] of [[-.35,.05,.17],[.37,.19,-.09],[.04,.46,.12]]) {
+        const foliage = mesh(site, coverRockGeometry, autumn[(index + Math.round(dy * 9)) % autumn.length],
+          dx, height + dy, dz);
+        foliage.scale.set(.89, .58, .77);
+        foliage.rotation.y = rand() * Math.PI;
+      }
+    }
+  }
 }
 
-function buildPerson(kind, name) {
+function addRidgeBunkers(scene) {
+  const groundworks = new THREE.Group();
+  groundworks.name = '峰顶可进入的碉堡';
+  scene.add(groundworks);
+  for (const [index, site] of RIDGE_BUNKERS.entries()) {
+    const bunker = new THREE.Group();
+    bunker.name = index ? '东侧碉堡' : '西侧碉堡';
+    groundworks.add(bunker);
+    box(bunker, valleyFloor, site.x, trailHeight(site.z) - .025, site.z, 2.66, .065, 2.95);
+    for (const [wallIndex, wall] of site.walls.entries()) {
+      box(bunker, limestone[wallIndex % 3], wall.x, wall.ground + wall.height / 2, wall.z,
+        wall.rx * 2, wall.height, wall.rz * 2);
+    }
+    const rand = randomSequence();
+    buildStoneWall(bunker, rand, site.x, trailHeight(site.z) + 2.46, site.z - 1.36, 2.62, 1);
+  }
+}
+
+function buildPerson(kind) {
   const root = new THREE.Group();
-  root.name = name ? '队友 · ' + name : '地面人形对手 · ' + kind;
-  const ally = Boolean(name);
-  const coat = ally ? uniforms.ally : uniforms[kind];
+  root.name = '地面人形对手 · ' + kind;
+  const coat = uniforms[kind];
   const shoulder = kind === 'heavy' ? 1.23 : kind === 'striker' ? .88 : 1;
   const body = box(root, coat, 0, 1.13, 0, .50 * shoulder,.62,.29);
   body.name = 'Torso';
-  const hip = box(root, ally ? slate : coat, 0, .82, 0, .43,.20,.25);
+  const hip = box(root, coat, 0, .82, 0, .43,.20,.25);
   hip.name = 'Hips';
   const head = mesh(root, headGeometry, skin, 0, 1.59, 0);
   head.name = 'Head';
-  const hat = mesh(root, ally ? capGeometry : helmetGeometry, ally ? slate : helmet, 0, 1.73, 0);
-  hat.name = ally ? 'Cloth cap' : 'Round helmet';
-  if (ally) {
-    box(root, slate, 0, 1.68, -.11, .29,.048,.22);
-    box(root, cloth, .20, 1.31, -.142, .12,.14,.028);
-  } else {
-    box(root, leather, 0, 1.16, -.153, .41,.063,.029);
-    if (kind === 'command' || kind === 'siege') box(root, leather, 0, 1.22, .18, .36,.45,.17);
-  }
+  const hat = mesh(root, helmetGeometry, helmet, 0, 1.73, 0);
+  hat.name = 'Round helmet';
+  box(root, leather, 0, 1.16, -.153, .41,.063,.029);
+  if (kind === 'command' || kind === 'siege') box(root, leather, 0, 1.22, .18, .36,.45,.17);
   const legs = [];
   const arms = [];
   for (const side of [-1,1]) {
@@ -276,30 +323,123 @@ function buildPerson(kind, name) {
     arm.name = side < 0 ? 'Left arm' : 'Right arm';
     arm.position.set(side*.323*shoulder,1.35,0);
     root.add(arm);
-    box(arm, coat, 0,-.23,0,.18,.43,.20);
-    box(arm, skin, 0,-.47,0,.117,.125,.122);
+    arm.userData.sleeve = box(arm, coat, 0,0,0,.16,.24,.17);
+    arm.userData.forearm = box(arm, coat, 0,0,0,.135,.24,.144);
+    arm.userData.hand = box(arm, skin, 0,0,0,.112,.111,.117);
     arms.push(arm);
   }
   root.userData = { kind, legs, arms };
-  if (ally) {
-    const badge = nameBadge(name);
-    badge.position.y = 1.94;
-    root.add(badge);
-    root.userData.badge = badge;
-    const cue = mesh(root, cueGeometry, teamCue, 0, 2.27, 0);
-    cue.name = '队友支援反馈';
-    cue.visible = false;
-    root.userData.cue = cue;
+  box(root, skin, 0, 1.57, -.140, .065, .080, .063);
+  box(root, leather, -.052, 1.624, -.121, .045, .016, .029);
+  box(root, leather, .052, 1.624, -.121, .045, .016, .029);
+  const mustache = box(root, leather, 0, 1.546, -.139, .088, .025, .018);
+  mustache.name = 'Small mustache';
+  root.userData.mustache = mustache;
+  root.userData.health = buildHealthBar(root, 1.93, .61);
+  const rifle = new THREE.Group();
+  rifle.name = kind === 'command' ? '指挥官短枪' : '敌兵长枪';
+  root.add(rifle);
+  if (kind === 'command') {
+    box(rifle, slate, 0, .027, -.085, .062, .069, .25);
+    box(rifle, wood, 0, -.052, .018, .059, .132, .081);
+    const sword = new THREE.Group();
+    sword.name = '指挥官佩刀';
+    sword.position.set(.325, .88, .04);
+    sword.rotation.z = .24;
+    sword.rotation.x = -.35;
+    root.add(sword);
+    box(sword, slate, 0, -.34, 0, .048, .69, .043);
+    box(sword, wood, 0, .085, 0, .049, .18, .042);
+    box(sword, helmet, 0, -.012, 0, .103, .023, .074);
+  } else {
+    box(rifle, wood, 0, -.021, .13, .087, .13, .37);
+    box(rifle, wood, 0, -.02, -.24, .085, .083, .39);
+    box(rifle, slate, 0, .012, -.15, .065, .087, .26);
+    box(rifle, slate, 0, .027, -.47, .040, .040, .43);
   }
+  root.userData.rifle = rifle;
   return root;
 }
 
 function walkPerson(person, step, stride) {
   const swing = Math.sin(step) * stride;
-  for (const [index, leg] of person.userData.legs.entries()) {
-    leg.rotation.x = swing * (index ? 1 : -1);
-    person.userData.arms[index].rotation.x = -leg.rotation.x * .72;
+  person.userData.legs[0].rotation.x = -swing;
+  person.userData.legs[1].rotation.x = swing;
+}
+
+function buildHealthBar(parent, y, width) {
+  const bar = new THREE.Group();
+  bar.name = '目标血量';
+  bar.position.y = y;
+  parent.add(bar);
+  const background = mesh(bar, barGeometry, barBackground, 0, 0, 0);
+  background.scale.set(width + .025, .072, 1);
+  const fill = mesh(bar, barGeometry, barFill, 0, 0, .01);
+  fill.scale.set(width, .045, 1);
+  bar.visible = false;
+  return { bar, fill, width };
+}
+
+function updateHealthBar({ bar, fill, width }, hp, maxHp, yaw, visible) {
+  bar.visible = visible;
+  if (!visible) return;
+  const fraction = THREE.MathUtils.clamp(hp / maxHp, 0, 1);
+  bar.rotation.y = yaw;
+  fill.scale.x = width * fraction;
+  fill.position.x = width * (fraction - 1) / 2;
+}
+
+function buildTank() {
+  const root = new THREE.Group();
+  root.name = '地面重型坦克';
+  root.userData.kind = 'tank';
+  box(root, leather, 0, .51, 0, 1.86, .73, 2.98);
+  box(root, helmet, 0, .88, -.08, 1.79, .49, 2.73);
+  for (const side of [-1, 1]) {
+    const tread = box(root, slate, side * .91, .39, 0, .37, .70, 2.94);
+    tread.rotation.x = side * .015;
+    for (const z of [-1.04, -.52, 0, .52, 1.04]) {
+      const wheel = mesh(root, cueGeometry, leather, side * 1.11, .38, z);
+      wheel.scale.set(1.02, 2.11, 2.11);
+    }
   }
+  const turret = new THREE.Group();
+  turret.position.set(0, 1.15, -.17);
+  root.add(turret);
+  box(turret, helmet, 0, .07, 0, 1.14, .53, 1.30);
+  box(turret, slate, 0, .08, -.89, .14, .143, 1.38);
+  box(turret, wood, 0, .34, .18, .48, .096, .49);
+  root.userData.turret = turret;
+  root.userData.health = buildHealthBar(root, 1.82, .93);
+  return root;
+}
+
+function alignSleeve(segment, from, to, delta) {
+  segment.position.copy(from).lerp(to, .5);
+  delta.subVectors(to, from);
+  segment.scale.y = delta.length() + .065;
+  segment.quaternion.setFromUnitVectors(UP, delta.normalize());
+}
+
+function posePersonWeapon(person, aim, pitch, time) {
+  const { arms, rifle } = person.userData;
+  rifle.position.set(.085, 1.05 + aim * .28 + Math.sin(time) * .012, -.21);
+  rifle.rotation.set(pitch - (1 - aim) * .40, 0, 0);
+  rifle.updateMatrix();
+
+  const grips = person.userData.kind === 'command' ? pistolGrips : rifleGrips;
+  for (const [index, arm] of arms.entries()) {
+    armHand.copy(grips[index]);
+    armHand.applyMatrix4(rifle.matrix).sub(arm.position);
+    armElbow.copy(armHand).multiplyScalar(.52);
+    armElbow.x += index ? .14 : -.11;
+    armElbow.y -= .15;
+    armElbow.z += .06;
+    alignSleeve(arm.userData.sleeve, armOrigin, armElbow, armDelta);
+    alignSleeve(arm.userData.forearm, armElbow, armHand, armDelta);
+    arm.userData.hand.position.copy(armHand);
+  }
+
 }
 
 function buildStrikeVisuals(scene) {
@@ -316,11 +456,19 @@ function buildStrikeVisuals(scene) {
   const tail = box(aircraft, planePaint, -1.61, .27, 0, .50, .57, .10);
   tail.rotation.z = -.25;
   mesh(aircraft, rockGeometry, matte(0x9aa392), .55, .29, 0).scale.set(.64,.20,.27);
-  aircraft.rotation.x = .29;
+  aircraft.rotation.y = -Math.PI / 2;
+  aircraft.scale.setScalar(1.16);
 
-  const payload = mesh(scene, rockGeometry, new THREE.MeshBasicMaterial({ color: 0xf5cf82 }), 0, 0, 0);
-  payload.name = 'Falling arcade marker';
-  payload.scale.set(.24,.43,.24);
+  const aircraftHealth = buildHealthBar(aircraft, .93, 1.22);
+  const payload = new THREE.Group();
+  payload.name = 'Air-dropped bomb';
+  scene.add(payload);
+  const bombPaint = matte(0x5c6350);
+  mesh(payload, new THREE.CapsuleGeometry(.26, .57, 4, 8), bombPaint, 0, -.08, 0);
+  mesh(payload, new THREE.CylinderGeometry(.266, .266, .075, 8), helmet, 0, -.31, 0);
+  mesh(payload, new THREE.CylinderGeometry(.14, .22, .30, 8), slate, 0, .47, 0);
+  box(payload, slate, 0, .54, 0, .68, .25, .075);
+  box(payload, slate, 0, .54, 0, .075, .25, .68);
   const source = new THREE.Group();
   source.name = 'Distant artillery silhouette';
   source.position.set(3.08, trailHeight(-33.5), -33.5);
@@ -346,25 +494,31 @@ function buildStrikeVisuals(scene) {
     ring.visible = false;
     return [kind, ring];
   }));
-  return { aircraft, payload, source, flash, bolt, warnings };
+  return { aircraft, aircraftHealth, payload, source, flash, bolt, warnings };
 }
 
-function updateStrikeVisuals(visuals, state) {
-  const { aircraft, payload, source, flash, bolt, warnings } = visuals;
+function updateStrikeVisuals(visuals, state, rig) {
+  const { aircraft, aircraftHealth, payload, source, flash, bolt, warnings } = visuals;
   const air = state.hazards.find(hazard => hazard.kind === 'air');
   const artillery = state.hazards.find(hazard => hazard.kind === 'artillery');
-  aircraft.visible = Boolean(air);
-  payload.visible = Boolean(air && air.progress > .42);
+  aircraft.visible = Boolean(air && air.hp > 0);
+  payload.visible = Boolean(air && !air.impacted && air.progress >= BOMB_RELEASE_PROGRESS);
   source.visible = state.wave >= STRIKES.artillery.firstWave && state.phase !== 'ready';
   flash.visible = Boolean(artillery && artillery.progress < .24);
   bolt.visible = Boolean(artillery && artillery.progress > .16);
   if (air) {
-    aircraft.position.set(THREE.MathUtils.lerp(-17.5, 17.5, air.progress), 6.45, -27);
+    const flight = aircraftPosition(air.progress);
+    aircraft.position.set(flight.x, flight.y, flight.z);
+    const yaw = Math.atan2(rig.position.x - flight.x, rig.position.z - flight.z);
+    updateHealthBar(aircraftHealth, air.hp, air.maxHp, yaw - aircraft.rotation.y, aircraft.visible);
     if (payload.visible) {
-      const drop = (air.progress - .42) / .58;
-      payload.position.set(THREE.MathUtils.lerp(-2.8, air.x, drop),
-        THREE.MathUtils.lerp(6.3, air.y + .2, drop), THREE.MathUtils.lerp(-27, air.z, drop));
-      payload.rotation.z = drop * 3;
+      const release = aircraftPosition(BOMB_RELEASE_PROGRESS);
+      const drop = (air.progress - BOMB_RELEASE_PROGRESS) / (BOMB_IMPACT_PROGRESS - BOMB_RELEASE_PROGRESS);
+      payload.position.set(THREE.MathUtils.lerp(release.x, air.x, drop),
+        THREE.MathUtils.lerp(release.y - .38, air.y + .4, drop ** 2),
+        THREE.MathUtils.lerp(release.z, air.z, drop));
+      bombPath.set(air.x - release.x, (air.y + .4 - release.y + .38) * 2 * drop, air.z - release.z);
+      payload.quaternion.setFromUnitVectors(bombNoseAxis, bombPath.normalize());
     }
   }
   if (artillery && bolt.visible) {
@@ -375,7 +529,7 @@ function updateStrikeVisuals(visuals, state) {
   }
   for (const [kind, ring] of Object.entries(warnings)) {
     const hazard = kind === 'air' ? air : artillery;
-    ring.visible = Boolean(hazard);
+    ring.visible = Boolean(hazard && !hazard.impacted);
     if (hazard) ring.material.opacity = .76 + Math.sin(hazard.progress * Math.PI * 3) * .17;
   }
 }
@@ -435,15 +589,10 @@ export function createArena(canvas) {
 
   buildSky(scene);
   buildTerrain(scene);
+  addTerrainCover(scene);
   const strikeVisuals = buildStrikeVisuals(scene);
-  const allies = SQUAD.map(member => {
-    const person = buildPerson('ally', member.name);
-    person.position.set(member.x, trailHeight(member.z), member.z);
-    person.rotation.y = member.x * .061;
-    scene.add(person);
-    return { person, pulse: 0 };
-  });
-  const ppGunModel = createPPGunModel();
+  addRidgeBunkers(scene);
+  const { model: ppGunModel, poseReload } = createPPGunModel();
   scene.add(ppGunModel);
   const modelFacing = new THREE.Matrix4();
   const viewerMatrix = new THREE.Matrix4();
@@ -573,10 +722,22 @@ export function createArena(canvas) {
     heading.normalize();
     const right = new THREE.Vector3().crossVectors(heading, UP);
     const distance = WALK_SPEED * dt / Math.max(1, Math.hypot(lateral, ahead));
-    rig.position.addScaledVector(heading, ahead * distance).addScaledVector(right, lateral * distance);
-    rig.position.x = THREE.MathUtils.clamp(rig.position.x, PLATFORM_LIMITS.left, PLATFORM_LIMITS.right);
-    rig.position.z = THREE.MathUtils.clamp(rig.position.z, PLATFORM_LIMITS.front, PLATFORM_LIMITS.back);
+    const nextX = THREE.MathUtils.clamp(rig.position.x + (heading.x * ahead + right.x * lateral) * distance,
+      PLATFORM_LIMITS.left, PLATFORM_LIMITS.right);
+    const nextZ = THREE.MathUtils.clamp(rig.position.z + (heading.z * ahead + right.z * lateral) * distance,
+      PLATFORM_LIMITS.front, PLATFORM_LIMITS.back);
+    if (!coverOccupies(nextX, rig.position.z, .24)) rig.position.x = nextX;
+    if (!coverOccupies(rig.position.x, nextZ, .24)) rig.position.z = nextZ;
     rig.position.y = trailHeight(rig.position.z);
+  }
+
+  function defenseTarget(viewerPose) {
+    const head = viewerPose?.transform.matrix;
+    return {
+      x: rig.position.x + (head?.[12] ?? 0),
+      y: rig.position.y + (head ? Math.max(.45, head[13] - .42) : 1.25),
+      z: rig.position.z + (head?.[14] ?? 0),
+    };
   }
 
   function showPPGun(input) {
@@ -751,8 +912,12 @@ export function createArena(canvas) {
       beam.quaternion.setFromUnitVectors(UP, delta.normalize());
       effects.push({ object: beam, life: 0.15, duration: 0.15 });
     }
-    if (result.type !== 'miss') {
-      burst(end, result.type === 'destroyed' ? AMBER : WHITE, result.type === 'destroyed' ? 14 : 6);
+    if (result.type === 'coverHit') {
+      burst(end, result.cover.kind === 'tree' ? 0xb38962 : 0xc3b9a2, 9);
+    } else if (result.type !== 'miss') {
+      const heavy = result.type === 'airDown' || result.type === 'destroyed' && result.opponent?.kind === 'tank';
+      const defeated = heavy || result.type === 'destroyed';
+      burst(end, result.headshot ? CYAN : defeated ? AMBER : WHITE, heavy ? 28 : defeated ? 14 : 6);
     }
   }
 
@@ -761,6 +926,10 @@ export function createArena(canvas) {
   }
 
   function effect(event) {
+    if (event.type === 'tankDestroyed') {
+      const { x, y, z } = event.opponent;
+      burst(new THREE.Vector3(x, y, z), AMBER, 22);
+    }
     if (event.type === 'explosion' || event.type === 'strikeImpact') {
       const { x, y, z } = event.position;
       const radius = event.radius ?? (event.kind === 'air' ? 2.0 : 1.55);
@@ -770,22 +939,18 @@ export function createArena(canvas) {
       effects.push({ object: shell, life: 0.43, duration: 0.43,
         animate: (progress) => shell.scale.setScalar(Math.max(0.15, progress * radius)) });
     }
-    if (!['turretShot', 'allySupport', 'bombard'].includes(event.type)) return;
+    if (!['turretShot', 'bombard', 'coverGuard'].includes(event.type)) return;
     const { opponent, index } = event;
     const target = new THREE.Vector3(opponent.x, opponent.y, opponent.z);
     let origin;
     let destination = target;
     let color = 0xffcf80;
-    if (event.type === 'allySupport') {
-      const { person } = allies[index];
-      allies[index].pulse = .65;
-      origin = person.position.clone().add(new THREE.Vector3(0, 1.30, -.24));
-    } else if (event.type === 'turretShot') {
+    if (event.type === 'turretShot') {
       supportPosts[index].pulse = .36;
       origin = supportPosts[index].origin.clone();
     } else {
       origin = target;
-      destination = new THREE.Vector3(0, trailHeight(-8.1) + .18, -8.1);
+      destination = new THREE.Vector3(event.position.x, event.position.y, event.position.z);
       color = 0xc48159;
     }
     const distance = origin.distanceTo(destination);
@@ -794,24 +959,38 @@ export function createArena(canvas) {
     beam.scale.y = distance;
     beam.quaternion.setFromUnitVectors(UP, destination.clone().sub(origin).normalize());
     effects.push({ object: beam, life: 0.13, duration: 0.13 });
-    if (event.destroyed) burst(destination, color, 8);
+    if (event.destroyed || event.type === 'coverGuard') burst(destination, color, 8);
   }
 
   function update(state, dt, time, aimedOpponent, xrView) {
     const active = new Set();
-    for (const opponent of state.enemies) {
+    for (const opponent of [...state.enemies, ...state.defeated]) {
       active.add(opponent.id);
       let person = opponentMeshes.get(opponent.id);
       if (!person) {
-        person = spareOpponents.get(opponent.kind)?.pop() ?? buildPerson(opponent.kind);
+        person = spareOpponents.get(opponent.kind)?.pop() ??
+          (opponent.kind === 'tank' ? buildTank() : buildPerson(opponent.kind));
+        if (person.userData.mustache) person.userData.mustache.visible = opponent.kind === 'command' || opponent.id % 4 !== 2;
         opponentMeshes.set(opponent.id, person);
         scene.add(person);
       }
-      person.scale.setScalar(opponent.height / 1.76);
-      person.position.set(opponent.x, trailHeight(opponent.z), opponent.z);
-      person.rotation.y = Math.atan2(opponent.x, -13);
-      const stride = opponent.moving ? (opponent === aimedOpponent ? .32 : .49) : 0;
-      walkPerson(person, opponent.age * opponent.speed * 2, stride);
+      const isTank = opponent.kind === 'tank';
+      const fallen = opponent.fallenTime;
+      const tilt = fallen === undefined ? 0 : THREE.MathUtils.smoothstep(fallen, 0, .38);
+      person.scale.setScalar(isTank ? 1 : opponent.height / 1.76);
+      const settle = fallen === undefined ? 0 : THREE.MathUtils.smoothstep(fallen, 1.65, 2);
+      person.position.set(opponent.x, trailHeight(opponent.z) + .13 * tilt - .17 * settle, opponent.z);
+      person.rotation.set(Math.PI / 2 * tilt, Math.atan2(opponent.x, -13), 0, 'YXZ');
+      const yaw = Math.atan2(rig.position.x - opponent.x, rig.position.z - opponent.z);
+      updateHealthBar(person.userData.health, opponent.hp, opponent.maxHp, yaw - person.rotation.y,
+        fallen === undefined && (isTank || opponent.z >= -29 || opponent.hp < opponent.maxHp || opponent === aimedOpponent));
+      if (isTank) {
+        person.userData.turret.rotation.y = yaw - Math.PI - person.rotation.y;
+      } else {
+        const stride = opponent.moving ? (opponent === aimedOpponent ? .32 : .49) * (1 - tilt) : 0;
+        walkPerson(person, opponent.age * opponent.speed * 2, stride);
+        posePersonWeapon(person, (opponent.moving ? .70 : 1) * (1 - tilt), .08, opponent.age * 4);
+      }
     }
     for (const [id, person] of opponentMeshes) {
       if (active.has(id)) continue;
@@ -821,25 +1000,6 @@ export function createArena(canvas) {
       if (!spareOpponents.has(kind)) spareOpponents.set(kind, []);
       const spare = spareOpponents.get(kind);
       if (spare.length < 4) spare.push(person);
-    }
-    const formation = state.regroup * state.regroup * (3 - 2 * state.regroup);
-    for (const [index, member] of SQUAD.entries()) {
-      const ally = allies[index];
-      const { person } = ally;
-      ally.pulse = state.phase === 'ready' || (state.phase === 'wave' && !state.allies[index].supports)
-        ? 0 : Math.max(0, ally.pulse - dt);
-      person.userData.cue.visible = ally.pulse > 0;
-      const meetX = THREE.MathUtils.clamp(rig.position.x, -5.4, 5.4) + (index - 1.5) * .78;
-      const meetZ = Math.max(3.75, rig.position.z - 3.8) + .26 + (index % 2) * .16;
-      const x = THREE.MathUtils.lerp(member.x, meetX, formation);
-      const z = THREE.MathUtils.lerp(member.z, meetZ, formation);
-      person.position.set(x, trailHeight(z), z);
-      const badgeSize = THREE.MathUtils.lerp(.77, .60, formation);
-      const badge = person.userData.badge;
-      badge.scale.set(badgeSize, badgeSize * .28125, 1);
-      badge.position.y = THREE.MathUtils.lerp(1.94, 1.89, formation);
-      person.rotation.y = formation > 0 ? Math.atan2(x - rig.position.x, z - rig.position.z) : member.x * .061;
-      walkPerson(person, time * 8, state.phase === 'regroup' ? .38 : 0);
     }
     for (const [index, post] of supportPosts.entries()) {
       post.mount.visible = index < state.levels.turret;
@@ -880,7 +1040,7 @@ export function createArena(canvas) {
       effect.animate?.(progress);
       effect.object.material.opacity = effect.animate ? Math.min(1, 2 * (1 - progress)) : 1 - progress;
     }
-    updateStrikeVisuals(strikeVisuals, state);
+    updateStrikeVisuals(strikeVisuals, state, rig);
     const warning = xrView && !xrView.prompt ? strikeWarning(state) : '';
     alertPanel.visible = Boolean(warning);
     if (alertPanel.visible) {
@@ -899,7 +1059,11 @@ export function createArena(canvas) {
         alertKey = warning;
       }
     }
-    if (state.phase === 'regroup' || state.phase === 'won') ppGunModel.visible = false;
+    if (state.phase === 'won') ppGunModel.visible = false;
+    if (ppGunModel.visible) {
+      const reloadingRifle = state.weaponMode === 'rifle' && state.reloadTime > 0;
+      poseReload(reloadingRifle ? 1 - state.reloadTime / state.reloadDuration : null);
+    }
     panel.visible = Boolean(xrView);
     if (xrView) {
       // Leave the center clear for enemies and calibration targets.
@@ -925,6 +1089,7 @@ export function createArena(canvas) {
     placeCalibrationTargets,
     movePlayer,
     resetPlayer: () => rig.position.copy(PLAYER_START),
+    defenseTarget,
     drawDesktop: () => renderer.render(scene, camera),
     stereoDraw: (layer) => createStereoDraw(renderer, scene, layer, rig),
   };

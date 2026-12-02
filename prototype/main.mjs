@@ -23,11 +23,13 @@ let lastPhase;
 let hudSignature;
 let deploymentNotice = '';
 let feedbackTime = 0;
-let teamAssistTime = 0;
 let muted = false;
 let audio;
 let audioBus;
 const clips = new Map();
+let enemyVoicesLoading = false;
+const activeEnemyVoices = new Set();
+const nextEnemyVoiceAt = new Map();
 let noise;
 let arena;
 let xrSession;
@@ -36,8 +38,8 @@ let ppGun;
 const supplyButtons = new Map();
 
 const phaseText = {
-  ready: ['1941.09.25 · 河北易县 · 棋盘陀', '狼牙山防守', '你是小队队长。与四位队友守住棋盘陀峰顶，掩护群众和部队转移。'],
-  won: ['虚构结局', '转移完成，五人会合', '十波防守结束，四位队友已来到峰顶会合点。'],
+  ready: ['1941.09.25 · 河北易县 · 棋盘陀', '狼牙山防守', '独自守住棋盘陀峰顶，掩护群众和部队转移。'],
+  won: ['虚构结局', '转移完成', '十波防守结束，群众和部队已完成转移。'],
   lost: ['虚构分支', '演练未完成', '本局防线告急，转移未完成。可以重新开始演练。'],
 };
 
@@ -49,8 +51,12 @@ const sounds = {
   won: [285, 590, 0.6, 0.14, 'sine'],
   lost: [185, 48, 0.65, 0.19, 'triangle'],
 };
-const audioClips = ['rifle', 'grenade', 'explosion'];
-const noiseEffects = [...audioClips, 'reload', 'loaded'];
+const weaponClips = ['rifle', 'grenade', 'explosion'];
+const noiseEffects = [...weaponClips, 'reload', 'loaded'];
+const enemyVoices = {
+  enemyShout: { clips: ['enemy-shout-1', 'enemy-shout-2', 'enemy-shout-3', 'enemy-shout-4', 'enemy-shout-5'], volume: 0.39, gap: 0.46 },
+  enemyDown: { clips: ['enemy-down-1', 'enemy-down-2', 'enemy-down-3'], volume: 0.24, gap: 0.26 },
+};
 
 function enableAudio() {
   if (muted || !window.AudioContext) return;
@@ -62,31 +68,48 @@ function enableAudio() {
     noise = audio.createBuffer(1, Math.round(audio.sampleRate * 0.45), audio.sampleRate);
     const samples = noise.getChannelData(0);
     for (let index = 0; index < samples.length; index++) samples[index] = Math.random() * 2 - 1;
-    for (const name of audioClips) {
-      fetch('./assets/' + name + '.ogg').then((response) => {
-        if (!response.ok) return null;
-        return response.arrayBuffer().then((bytes) => audio.decodeAudioData(bytes));
-      }).then((buffer) => { if (buffer) clips.set(name, buffer); }).catch(() => {});
-    }
+    for (const name of weaponClips) loadAudioClip(name, 'ogg');
   }
   if (audio.state === 'suspended') audio.resume().catch(() => {});
+  if (game.state.phase !== 'ready') loadEnemyVoiceClips();
+}
+
+async function loadAudioClip(name, extension) {
+  try {
+    const response = await fetch('./assets/' + name + '.' + extension);
+    if (!response.ok) return;
+    clips.set(name, await audio.decodeAudioData(await response.arrayBuffer()));
+  } catch {
+    // A missing audio asset leaves the other sounds and inputs available.
+  }
+}
+
+async function loadEnemyVoiceClips() {
+  if (muted || !audio || enemyVoicesLoading) return;
+  enemyVoicesLoading = true;
+  // Match the older startup requests until the player has entered the first wave.
+  for (const { clips: names } of Object.values(enemyVoices)) {
+    for (const name of names) await loadAudioClip(name, 'wav');
+  }
 }
 
 function playSound(name) {
   if (muted || audio?.state !== 'running') return;
+  const rifleShot = name === 'rifle';
   const sample = clips.get(name);
-  if (sample || noiseEffects.includes(name)) {
+  if (sample || rifleShot || noiseEffects.includes(name)) {
     const source = audio.createBufferSource();
     const gain = audio.createGain();
     let stopAt;
     source.buffer = sample ?? noise;
     source.playbackRate.value = 0.96 + Math.random() * 0.08;
-    gain.gain.value = name === 'rifle' ? 0.38 : 0.5;
+    const volume = rifleShot ? 0.38 : 0.5;
+    gain.gain.value = volume;
     if (sample) {
       source.connect(gain);
-      if (name === 'rifle') {
+      if (rifleShot) {
         const start = audio.currentTime;
-        gain.gain.setValueAtTime(0.38, start + 0.24);
+        gain.gain.setValueAtTime(volume, start + 0.24);
         gain.gain.exponentialRampToValueAtTime(0.001, start + 0.56);
         stopAt = start + 0.56;
       }
@@ -94,8 +117,8 @@ function playSound(name) {
     else {
       const filter = audio.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = name === 'rifle' ? 2800 : name === 'reload' || name === 'loaded' ? 7200 : 670;
-      const duration = name === 'rifle' ? 0.13 : name === 'reload' || name === 'loaded' ? 0.045 : 0.36;
+      filter.frequency.value = rifleShot ? 2800 : name === 'reload' || name === 'loaded' ? 7200 : 670;
+      const duration = rifleShot ? 0.13 : name === 'reload' || name === 'loaded' ? 0.045 : 0.36;
       gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + duration);
       source.connect(filter).connect(gain);
       stopAt = audio.currentTime + duration;
@@ -121,6 +144,32 @@ function playSound(name) {
   oscillator.stop(now + duration + 0.02);
 }
 
+function playEnemyVoice(cue) {
+  if (muted || audio?.state !== 'running' || activeEnemyVoices.size >= 3) return;
+  const now = audio.currentTime;
+  if (now < (nextEnemyVoiceAt.get(cue) ?? 0)) return;
+  const voice = enemyVoices[cue];
+  const available = voice.clips.filter((name) => clips.has(name));
+  if (!available.length) return;
+  const name = available[Math.floor(Math.random() * available.length)];
+  const source = audio.createBufferSource();
+  const gain = audio.createGain();
+  source.buffer = clips.get(name);
+  source.playbackRate.value = 0.94 + Math.random() * 0.12;
+  gain.gain.value = voice.volume;
+  source.connect(gain).connect(audioBus);
+  activeEnemyVoices.add(source);
+  source.addEventListener('ended', () => activeEnemyVoices.delete(source), { once: true });
+  nextEnemyVoiceAt.set(cue, now + voice.gap);
+  source.start();
+}
+
+function stopEnemyVoices() {
+  for (const source of activeEnemyVoices) source.stop();
+  activeEnemyVoices.clear();
+  nextEnemyVoiceAt.clear();
+}
+
 function showError(message) {
   $('error').textContent = message;
   $('error').hidden = false;
@@ -128,7 +177,7 @@ function showError(message) {
 
 function updateHud() {
   const state = game.state;
-  const playing = ['wave', 'intermission', 'regroup'].includes(state.phase);
+  const playing = ['wave', 'intermission'].includes(state.phase);
   if (lastPhase !== state.phase) {
     const text = phaseText[state.phase];
     if (text) {
@@ -163,7 +212,7 @@ function updateHud() {
   $('shieldBar').parentElement.classList.toggle('low', state.shield <= 30);
   $('waveValue').textContent = String(state.wave).padStart(2, '0');
   $('remaining').textContent = state.phase === 'wave' ? WAVES[state.wave - 1].name + ' · 余敌 ' + remaining :
-    state.phase === 'regroup' ? '队友会合中' : '波间部署';
+    '波间部署';
   $('evacuationValue').textContent = state.evacuation + '%';
   $('ammoValue').textContent = String(weapon.ammo).padStart(weapon.capacity > 1 ? 2 : 1, '0');
   $('ammoCapacity').textContent = ' / ' + weapon.capacity;
@@ -193,14 +242,14 @@ function updateHud() {
 
 function startGame() {
   enableAudio();
+  stopEnemyVoices();
   pointerHeld = false;
   keyboardHeld = false;
   $('feedback').textContent = '';
   startButton.blur();
-  $('team-assist').textContent = '';
-  teamAssistTime = 0;
   deploymentNotice = '';
   game.start();
+  loadEnemyVoiceClips();
   arena.clearEffects();
   updateHud();
 }
@@ -217,8 +266,21 @@ function fire(ray) {
   playSound('rifle');
   if (result.reloading) playSound('reload');
   if (result.type === 'miss') return;
-  playSound(result.type);
-  $('feedback').textContent = result.type === 'destroyed' ? '+' + result.opponent.points : '命中';
+  if (result.type === 'coverHit') {
+    playSound('hit');
+    $('feedback').textContent = '击中掩体';
+    feedbackTime = .42;
+    return;
+  }
+  const tankDestroyed = result.type === 'destroyed' && result.opponent.kind === 'tank';
+  if (result.type === 'destroyed' && !tankDestroyed) playEnemyVoice('enemyDown');
+  if (result.type === 'airDown' || tankDestroyed) playSound('explosion');
+  else playSound(result.type === 'airHit' ? 'hit' : result.type);
+  $('feedback').textContent = result.type === 'airDown' ? (result.intercepted ? '已拦截空袭' : '击落飞机')
+    : result.type === 'airHit' ? '击中飞机'
+    : tankDestroyed ? '击毁坦克'
+    : result.headshot ? '爆头 +' + result.opponent.points
+    : result.type === 'destroyed' ? '+' + result.opponent.points : '命中';
   feedbackTime = 0.42;
 }
 
@@ -266,8 +328,12 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
   const dt = frameDelta(time);
   lastTime = time;
   const immersive = Boolean(xrSession);
-  const events = paused ? [] : game.tick(dt);
+  const events = paused ? [] : game.tick(dt, arena.defenseTarget(xrView?.pose));
   for (const event of events) {
+    if (event.type === 'enemyShout' || event.type === 'enemyDown') {
+      playEnemyVoice(event.type);
+      continue;
+    }
     if (['breach', 'bombard', 'strikeImpact'].includes(event.type)) {
       if (event.type === 'breach') arena.breach(event.opponent);
       const damage = $('damage');
@@ -276,12 +342,8 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
       damage.classList.add('flash');
     }
     arena.effect(event);
-    if (event.type === 'allySupport') {
-      $('team-assist').textContent = game.state.allies[event.index].name + ' · 支援命中';
-      teamAssistTime = 1.5;
-    }
     if (event.type === 'won' || event.type === 'lost') controllerHeld = null;
-    playSound(event.type === 'strikeImpact' ? 'explosion' : event.type);
+    playSound(event.type === 'strikeImpact' || event.type === 'tankDestroyed' ? 'explosion' : event.type);
   }
 
   const desktopAim = !immersive && arena.aim(pointer.x, pointer.y);
@@ -291,15 +353,11 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
   }
   const aimed = desktopAim && game.target(desktopAim.origin, desktopAim.direction);
   reticle.hidden = immersive || game.state.phase !== 'wave' || !pointer.visible;
-  reticle.classList.toggle('target', Boolean(aimed));
+  reticle.classList.toggle('target', Boolean(aimed && !aimed.cover));
 
   if (feedbackTime > 0) {
     feedbackTime -= dt;
     if (feedbackTime <= 0) $('feedback').textContent = '';
-  }
-  if (teamAssistTime > 0) {
-    teamAssistTime -= dt;
-    if (teamAssistTime <= 0) $('team-assist').textContent = '';
   }
   updateHud();
   arena.update(game.state, dt, time / 1000, aimed?.opponent, xrView);
@@ -345,7 +403,8 @@ function connectDesktop() {
     muted = !muted;
     event.currentTarget.setAttribute('aria-pressed', String(!muted));
     event.currentTarget.textContent = muted ? '声音关闭' : '声音开启';
-    if (!muted) enableAudio();
+    if (muted) stopEnemyVoices();
+    else enableAudio();
   });
 
   canvas.addEventListener('pointermove', updatePointer);

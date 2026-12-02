@@ -14,6 +14,19 @@ const panels = new THREE.MeshStandardMaterial({ color: 0x686463, emissive: 0x363
 const rubber = new THREE.MeshStandardMaterial({ color: 0x14191f, emissive: 0x151b23, emissiveIntensity: 0.38, roughness: 0.84 });
 const teal = new THREE.MeshBasicMaterial({ color: 0x8d806b });
 const readyBlue = new THREE.MeshBasicMaterial({ color: 0xbc9e64 });
+const handSkin = new THREE.MeshLambertMaterial({ color: 0xbc9170, flatShading: true });
+const uniform = new THREE.MeshLambertMaterial({ color: 0x52666b, flatShading: true });
+const cuffCloth = new THREE.MeshLambertMaterial({ color: 0x405257, flatShading: true });
+const handGeometry = new THREE.SphereGeometry(1, 10, 7);
+const sleeveGeometry = new THREE.CylinderGeometry(.76, 1, 1, 8);
+const localUp = new THREE.Vector3(0, 1, 0);
+const reloadRest = new THREE.Vector3();
+const supportGrip = new THREE.Vector3(-.031, -.044, .111);
+const magazineGrip = new THREE.Vector3(-.036, -.113, .218);
+const withdrawn = new THREE.Vector3(-.061, -.173, .058);
+const sparePocket = new THREE.Vector3(-.126, -.156, .126);
+const handOnEmpty = magazineGrip.clone().add(withdrawn);
+const handOnSpare = magazineGrip.clone().add(sparePocket);
 
 function path(points, shape) {
   shape.moveTo(...points[0]);
@@ -74,6 +87,97 @@ function addTracker(group) {
   box(group, rubber, -0.022, above - 0.028, behind + 0.056, 0.009, 0.011, 0.012);
 }
 
+function rounded(parent, material, x, y, z, width, height, length) {
+  const part = new THREE.Mesh(handGeometry, material);
+  part.position.set(x, y, z);
+  part.scale.set(width, height, length);
+  parent.add(part);
+  return part;
+}
+
+function sleeve(parent, from, to, startWidth, cuff = false) {
+  const span = to.clone().sub(from);
+  const piece = new THREE.Mesh(sleeveGeometry, cuff ? cuffCloth : uniform);
+  piece.position.copy(from).lerp(to, .5);
+  piece.scale.set(startWidth, span.length(), startWidth * .85);
+  piece.quaternion.setFromUnitVectors(localUp, span.normalize());
+  parent.add(piece);
+}
+
+function buildHand(group, dominant) {
+  const grip = new THREE.Group();
+  grip.name = dominant ? 'PPGun right hand' : 'PPGun left hand';
+  group.add(grip);
+  if (dominant) {
+    grip.position.set(.033, -.080, .346);
+    rounded(grip, handSkin, .004, -.003, .005, .020, .034, .032).rotation.x = .27;
+    rounded(grip, handSkin, -.016, .017, -.006, .016, .014, .029).rotation.y = .51;
+    rounded(grip, handSkin, .000, .013, -.041, .011, .009, .032).rotation.y = -.25;
+    for (let finger = 0; finger < 3; finger++) {
+      rounded(grip, handSkin, -.019, -.014 - finger * .011, -.020 + finger * .008,
+        .020, .0078, .011).rotation.y = -.28;
+    }
+  } else {
+    grip.position.copy(supportGrip);
+    rounded(grip, handSkin, .003, -.012, .012, .022, .017, .042).rotation.y = .11;
+    rounded(grip, handSkin, -.012, .006, -.021, .014, .012, .026).rotation.z = -.36;
+    for (let finger = 0; finger < 4; finger++) {
+      rounded(grip, handSkin, .020, .002 + finger * .003, -.014 + finger * .016,
+        .024, .008, .008).rotation.z = .38;
+    }
+  }
+  const wrist = new THREE.Vector3(dominant ? .008 : -.010, dominant ? -.028 : -.026, .035);
+  const cuffEnd = new THREE.Vector3(dominant ? .021 : -.039, dominant ? -.044 : -.052, .071);
+  const sleeveEnd = new THREE.Vector3(dominant ? .048 : -.085, dominant ? -.092 : -.105, dominant ? .170 : .226);
+  rounded(grip, handSkin, wrist.x, wrist.y, wrist.z, .018, .020, .023);
+  sleeve(grip, sleeveEnd, cuffEnd, .040);
+  sleeve(grip, cuffEnd, wrist, .031, true);
+  return grip;
+}
+
+function buildReloadPose(group, magazine) {
+  buildHand(group, true);
+  const leftHand = buildHand(group, false);
+  const replacement = magazine.clone(true);
+  replacement.name = 'PPGun replacement magazine';
+  replacement.visible = false;
+  group.add(replacement);
+
+  return function poseReload(progress) {
+    if (progress === null) {
+      magazine.position.copy(reloadRest);
+      magazine.rotation.z = 0;
+      magazine.visible = true;
+      replacement.visible = false;
+      leftHand.position.copy(supportGrip);
+      leftHand.rotation.z = 0;
+      return;
+    }
+    const ease = THREE.MathUtils.smoothstep;
+    const removal = ease(progress, .18, .42);
+    const insertion = ease(progress, .58, .84);
+    magazine.visible = progress < .42 || progress >= .84;
+    magazine.position.copy(withdrawn).multiplyScalar(progress < .42 ? removal : 0);
+    magazine.rotation.z = progress < .42 ? -.24 * removal : 0;
+    replacement.visible = progress >= .58 && progress < .84;
+    replacement.position.copy(sparePocket).multiplyScalar(1 - insertion);
+    replacement.rotation.z = .38 * (1 - insertion);
+
+    if (progress < .18) {
+      leftHand.position.lerpVectors(supportGrip, magazineGrip, ease(progress, 0, .18));
+    } else if (progress < .42) {
+      leftHand.position.copy(magazineGrip).add(magazine.position);
+    } else if (progress < .58) {
+      leftHand.position.lerpVectors(handOnEmpty, handOnSpare, ease(progress, .42, .58));
+    } else if (progress < .84) {
+      leftHand.position.copy(magazineGrip).add(replacement.position);
+    } else {
+      leftHand.position.lerpVectors(magazineGrip, supportGrip, ease(progress, .84, 1));
+    }
+    leftHand.rotation.z = .67 * ease(progress, 0, .18) * (1 - ease(progress, .84, 1));
+  };
+}
+
 export function createPPGunModel() {
   const model = new THREE.Group();
   model.name = 'PPGun compact pulse model';
@@ -103,12 +207,15 @@ export function createPPGunModel() {
   profile(group, graphite, [
     [0.248, -0.037], [0.316, -0.037], [0.324, -0.092], [0.281, -0.091], [0.252, -0.069],
   ], 0.026, { hole: [[0.262, -0.05], [0.304, -0.05], [0.31, -0.081], [0.284, -0.081]] });
-  profile(group, rubber, [
+  const magazine = new THREE.Group();
+  magazine.name = 'PPGun installed magazine';
+  group.add(magazine);
+  profile(magazine, rubber, [
     [0.185, -0.04], [0.239, -0.049], [0.236, -0.086], [0.218, -0.145],
     [0.168, -0.139], [0.18, -0.101],
   ], 0.046);
   for (let index = 0; index < 4; index++) {
-    box(group, graphite, 0, -0.076 - index * 0.016, 0.211 - index * 0.006, 0.049, 0.004, 0.042);
+    box(magazine, graphite, 0, -0.076 - index * 0.016, 0.211 - index * 0.006, 0.049, 0.004, 0.042);
   }
 
   profile(group, rubber, [
@@ -132,6 +239,7 @@ export function createPPGunModel() {
     group.add(indicator);
   }
 
+  const poseReload = buildReloadPose(group, magazine);
   addTracker(model);
   const launcher = new THREE.Group();
   launcher.name = 'PPGun virtual grenade launcher';
@@ -143,5 +251,5 @@ export function createPPGunModel() {
   launcher.add(marker);
   model.add(launcher);
   model.visible = false;
-  return model;
+  return { model, poseReload };
 }
