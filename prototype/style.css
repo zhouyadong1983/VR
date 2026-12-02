@@ -212,8 +212,6 @@ kbd {
 .scorebar { white-space: nowrap; }
 .scorebar strong { margin-left: 5px; color: var(--mint); font-size: 18px; font-variant-numeric: tabular-nums; }
 .connection { text-align: right; }
-.team-assist { color: #f9dca2; font-weight: 650; }
-.team-assist:empty { display: none; }
 .history-note { margin: -10px 0 17px; color: #ead8ae; font-size: 0.88rem; }
 .intermission {
   --space-above: 210px;

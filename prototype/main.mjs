@@ -23,7 +23,6 @@ let lastPhase;
 let hudSignature;
 let deploymentNotice = '';
 let feedbackTime = 0;
-let teamAssistTime = 0;
 let muted = false;
 let audio;
 let audioBus;
@@ -39,8 +38,8 @@ let ppGun;
 const supplyButtons = new Map();
 
 const phaseText = {
-  ready: ['1941.09.25 · 河北易县 · 棋盘陀', '狼牙山防守', '你是小队队长。与四位队友守住棋盘陀峰顶，掩护群众和部队转移。'],
-  won: ['虚构结局', '转移完成，五人会合', '十波防守结束，四位队友已来到峰顶会合点。'],
+  ready: ['1941.09.25 · 河北易县 · 棋盘陀', '狼牙山防守', '独自守住棋盘陀峰顶，掩护群众和部队转移。'],
+  won: ['虚构结局', '转移完成', '十波防守结束，群众和部队已完成转移。'],
   lost: ['虚构分支', '演练未完成', '本局防线告急，转移未完成。可以重新开始演练。'],
 };
 
@@ -96,16 +95,15 @@ async function loadEnemyVoiceClips() {
 
 function playSound(name) {
   if (muted || audio?.state !== 'running') return;
-  const allyShot = name === 'allySupport';
-  const rifleShot = name === 'rifle' || allyShot;
-  const sample = clips.get(allyShot ? 'rifle' : name);
+  const rifleShot = name === 'rifle';
+  const sample = clips.get(name);
   if (sample || rifleShot || noiseEffects.includes(name)) {
     const source = audio.createBufferSource();
     const gain = audio.createGain();
     let stopAt;
     source.buffer = sample ?? noise;
     source.playbackRate.value = 0.96 + Math.random() * 0.08;
-    const volume = allyShot ? 0.10 : rifleShot ? 0.38 : 0.5;
+    const volume = rifleShot ? 0.38 : 0.5;
     gain.gain.value = volume;
     if (sample) {
       source.connect(gain);
@@ -179,7 +177,7 @@ function showError(message) {
 
 function updateHud() {
   const state = game.state;
-  const playing = ['wave', 'intermission', 'regroup'].includes(state.phase);
+  const playing = ['wave', 'intermission'].includes(state.phase);
   if (lastPhase !== state.phase) {
     const text = phaseText[state.phase];
     if (text) {
@@ -214,7 +212,7 @@ function updateHud() {
   $('shieldBar').parentElement.classList.toggle('low', state.shield <= 30);
   $('waveValue').textContent = String(state.wave).padStart(2, '0');
   $('remaining').textContent = state.phase === 'wave' ? WAVES[state.wave - 1].name + ' · 余敌 ' + remaining :
-    state.phase === 'regroup' ? '队友会合中' : '波间部署';
+    '波间部署';
   $('evacuationValue').textContent = state.evacuation + '%';
   $('ammoValue').textContent = String(weapon.ammo).padStart(weapon.capacity > 1 ? 2 : 1, '0');
   $('ammoCapacity').textContent = ' / ' + weapon.capacity;
@@ -249,8 +247,6 @@ function startGame() {
   keyboardHeld = false;
   $('feedback').textContent = '';
   startButton.blur();
-  $('team-assist').textContent = '';
-  teamAssistTime = 0;
   deploymentNotice = '';
   game.start();
   loadEnemyVoiceClips();
@@ -346,10 +342,6 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
       damage.classList.add('flash');
     }
     arena.effect(event);
-    if (event.type === 'allySupport') {
-      $('team-assist').textContent = game.state.allies[event.index].name + ' · 支援命中';
-      teamAssistTime = 1.5;
-    }
     if (event.type === 'won' || event.type === 'lost') controllerHeld = null;
     playSound(event.type === 'strikeImpact' || event.type === 'tankDestroyed' ? 'explosion' : event.type);
   }
@@ -366,10 +358,6 @@ function updateFrame(time, { paused = false, heldAim, xrView } = {}) {
   if (feedbackTime > 0) {
     feedbackTime -= dt;
     if (feedbackTime <= 0) $('feedback').textContent = '';
-  }
-  if (teamAssistTime > 0) {
-    teamAssistTime -= dt;
-    if (teamAssistTime <= 0) $('team-assist').textContent = '';
   }
   updateHud();
   arena.update(game.state, dt, time / 1000, aimed?.opponent, xrView);
